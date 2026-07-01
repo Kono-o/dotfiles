@@ -1,0 +1,20 @@
+/media/kono/HDD/3d/Untitled.blend
+/media/kono/HDD/3d/projects/grub.blend
+/media/kono/HDD/3d/projects/bdr.blend
+/media/kono/HDD/3d/projects/wall.blend
+/media/kono/HDD/3d/projects/amelix-assets/proj/album.blend
+/media/kono/HDD/3d/projects/amelix-assets/proj/asciiblend.blend
+/media/kono/HDD/3d/projects/amelix-assets/proj/aniv.blend
+/media/kono/HDD/dev/nerve-engine/junk/font.blend
+/media/kono/HDD/dev/nerve-engine/vcb3d/assets/textures/font.blend
+/media/kono/HDD/dev/nerve-engine/junk/custom.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/book/papa/papa.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/book/nous/nous.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/cream/cream.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/neck/neck.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/face/face.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/chest/chest.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/eye/eye.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/serum/serum.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/book/book.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/Book/Book.blend

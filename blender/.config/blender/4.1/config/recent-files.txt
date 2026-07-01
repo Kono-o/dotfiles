@@ -1,0 +1,13 @@
+/media/kono/HDD/3D & Art/work/kdigital/anim-logo/mockup.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/restful.blend
+/media/kono/HDD/3D & Art/work/kdigital/assets/logo/logo.blend
+/media/kono/HDD/3D & Art/projects/amelix-assets/proj/1player1jar.blend
+/media/kono/HDD/3D & Art/projects/amelix-assets/proj/head.blend
+/media/kono/HDD/3D & Art/projects/shader practice/ror2.blend
+/media/kono/HDD/3D & Art/projects/shader practice/idk.blend
+/media/kono/HDD/3D & Art/projects/one offs/bta.blend
+/media/kono/HDD/3D & Art/projects/amelix-assets/proj/logo_minim.blend
+/media/kono/HDD/3D & Art/projects/amelix-assets/proj/banner.blend
+/media/kono/HDD/3D & Art/projects/amelix villager hall/hall.blend
+/media/kono/HDD/GameDev/gaem/blends/controleffect.blend
+/media/kono/HDD/Coding/nerve-engine/art/ndc.blend

@@ -1,0 +1,192 @@
+
+
+add_newline = true
+continuation_prompt = "[▸▹ ](dimmed white)"
+
+format = """
+[](fg:green)\
+$os\
+$username\
+$directory\
+$git_branch\
+$git_status\
+$fill\
+$package\
+$c\
+$cpp\
+$cmake\
+$cobol\
+$daml\
+$dart\
+$deno\
+$dotnet\
+$elixir\
+$elm\
+$erlang\
+$fennel\
+$golang\
+$guix_shell\
+$haskell\
+$haxe\
+$helm\
+$java\
+$julia\
+$kotlin\
+$gradle\
+$lua\
+$nim\
+$nodejs\
+$ocaml\
+$opa\
+$perl\
+$php\
+$pulumi\
+$purescript\
+$python\
+$raku\
+$rlang\
+$red\
+$ruby\
+$rust\
+$scala\
+$solidity\
+$swift\
+$terraform\
+$vlang\
+$vagrant\
+$zig\
+$buf\
+$conda\
+$pixi\
+$meson\
+$spack\
+$aws\
+$gcloud\
+$openstack\
+$azure\
+$crystal\
+$custom\
+$line_break\
+$character"""
+
+[fill]
+symbol = ' '
+
+[character]
+success_symbol = "[>](bold purple)"
+error_symbol = "[!>](bold bright-red)"
+
+[os.symbols]
+Windows = ""
+Ubuntu = "󰕈"
+SUSE = ""
+Raspbian = "󰐿"
+Mint = "󰣭"
+Macos = "󰀵"
+Manjaro = ""
+Linux = "󰌽"
+Gentoo = "󰣨"
+Fedora = "󰣛"
+Alpine = ""
+Amazon = ""
+Android = ""
+Arch = "󰣇"
+Artix = "󰣇"
+CentOS = ""
+Debian = "󰣚"
+Redhat = "󱄛"
+RedHatEnterprise = "󱄛"
+
+[os]
+disabled = false
+style = "bg:green fg:black"
+
+[username]
+show_always = true
+style_user = "bold bg:green fg:black"
+style_root = "bold bg:green fg:black"
+format = '[ $user]($style)[ ](green)'
+
+[directory]
+truncation_length = 3
+use_os_path_sep = true
+style = "bold purple"
+format = '[in](bright-blue) [$path](bold underline blue)[$read_only]($read_only_style)'
+repo_root_style = "bold fg:black bg:purple"
+repo_root_format = '[in](bright-blue) [](bold purple)[$before_root_path]($before_repo_root_style)[$repo_root]($repo_root_style)[$path](bold purple)[$read_only]($read_only_style)[](bold purple)'
+
+[git_branch]
+symbol = ''
+format = " [on](bright-blue) [$symbol $branch(:$remote_branch)]($style) "
+style = "bold blue"
+truncation_symbol = "⋯"
+truncation_length = 11
+only_attached = true
+
+[git_status]
+staged = "+"
+modified = "!"
+untracked = "?"
+renamed = "r"
+deleted = "x"
+conflicted = "≠"
+ahead = ">"
+behind = "<"
+diverged = "<>"
+up_to_date = ""
+format = '([\[$all_status$ahead_behind\]]($style))'
+style = "bold bright-red"
+
+[lua]
+symbol = "󰢱"
+format = " []($style)[$symbol ($version)](bold fg:black bg:blue)[]($style)"
+version_format = "${raw}"
+style = "bold blue"
+
+[nodejs]
+symbol = ""
+format = " []($style)[$symbol ($version)](bold fg:black bg:green)[]($style)"
+version_format = "${raw}"
+style = "bold green"
+
+[python]
+symbol = "󰌠"
+format = " []($style)[$symbol ($version)](bold fg:black bg:bright-cyan)[]($style)"
+version_format = "${raw}"
+style = "bold bright-cyan"
+
+[rust]
+symbol = "󱘗"
+format = " []($style)[$symbol ($version)](bold fg:black bg:red)[]($style)"
+version_format = "${raw}"
+style = "bold red"
+
+[c]
+symbol = ""
+format = " []($style)[$symbol ($version)](bold fg:black bg:yellow)[]($style)"
+version_format = "${raw}"
+style = "bold yellow"
+
+[cpp]
+symbol = ""
+format = " []($style)[$symbol ($version)](bold fg:black bg:yellow)[]($style)"
+version_format = "${raw}"
+style = "bold yellow"
+
+[cmake]
+symbol = ""
+format = " [via](purple) []($style)[$symbol $version](bold fg:black bg:white)[]($style)"
+version_format = "${raw}"
+style = "white"
+
+[golang]
+symbol = ""
+format = " []($style)[$symbol ($version)](bold fg:black bg:blue)[]($style)"
+version_format = "${raw}"
+style = "bold blue"
+
+[package]
+symbol = "󰏗"
+format = " []($style)[$symbol $version](bold fg:black bg:blue)[]($style) [in](bright-blue)"
+version_format = "${raw}"
+style = "bold blue"

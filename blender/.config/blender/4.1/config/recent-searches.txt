@@ -1,0 +1,75 @@
+Input ▸ RGB
+Utilities ▸ Text ▸ Value to String
+Input ▸ Scene ▸ Object Info
+Utilities ▸ Text ▸ String to Curves
+Curve ▸ Operations ▸ Fill Curve
+   Material.002
+Input ▸ Scene ▸ Self Object
+Utilities ▸ Text ▸ Join Strings
+Geometry ▸ Read ▸ Position
+Mesh ▸ Operations ▸ Scale Elements
+Input ▸ Constant ▸ Color
+Mesh ▸ Primitives ▸ Grid
+Instances ▸ Realize Instances
+Geometry ▸ Read ▸ ID
+Mesh ▸ Operations ▸ Triangulate
+Mesh ▸ Operations ▸ Split Edges
+Utilities ▸ Vector ▸ Mix Vector
+Utilities ▸ Vector ▸ Vector Math
+Utilities ▸ Color ▸ Color Ramp
+   Wall
+   Wall2
+   Inner
+Geometry ▸ Operations ▸ Transform Geometry
+Input ▸ Geometry
+Utilities ▸ Vector ▸ Separate XYZ
+Utilities ▸ Math ▸ Mix
+Mesh ▸ Operations ▸ Mesh to Points
+Geometry ▸ Write ▸ Set Position
+Utilities ▸ Vector ▸ Combine XYZ
+Material ▸ Set Material
+Shader ▸ Emission
+Utilities ▸ Math ▸ Math
+Utilities ▸ Math ▸ Map Range
+Geometry ▸ Join Geometry
+   Material.001
+Geometry ▸ Operations ▸ Delete Geometry
+Mesh ▸ Write ▸ Set Shade Smooth
+   Material
+Filter ▸ Glare
+   mc_rgba.png.001
+Input ▸ Attributes ▸ UVMap.002
+Converter ▸ Separate XYZ
+Converter ▸ Vector Math
+Converter ▸ Math
+Shader ▸ Volume Scatter
+Vector ▸ Normal Map
+Color ▸ Hue/Saturation/Value
+Converter ▸ Shader to RGB
+Texture ▸ Voronoi Texture
+Color ▸ Mix Color
+Texture ▸ Wave Texture
+   Texture
+Generate ▸ Subdivision Surface
+Transform ▸ Scale
+Input ▸ Constant ▸ Value
+Utilities ▸ Math
+Filter ▸ Pixelate
+Deform ▸ Displace
+Texture ▸ Image Texture
+Input ▸ Layer Weight
+Vector ▸ Bump
+Texture ▸ Noise Texture
+Converter ▸ Color Ramp
+Mesh ▸ Operations ▸ Mesh to Volume
+Point ▸ Distribute Points in Volume
+Instances ▸ Instance on Points
+  Circle.001
+Utilities ▸ Random Value
+Texture ▸ Checker Texture
+   Material.004
+Shader ▸ Mix Shader
+Generate ▸ Solidify
+Generate ▸ Array
+Generate ▸ Mirror
+Generate ▸ Bevel

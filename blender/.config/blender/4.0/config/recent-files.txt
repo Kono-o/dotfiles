@@ -1,0 +1,20 @@
+/media/kono/HDD/3D & Art/product/logo.blend
+/media/kono/HDD/GameDev/gaem/blends/lookdev.blend
+/media/kono/HDD/3D & Art/projects/shader practice/ror2.blend
+/media/kono/HDD/3D & Art/projects/shader practice/idk.blend
+/media/kono/HDD/GameDev/Plague/Assets/assets.blend
+/media/kono/HDD/3D & Art/assets/kono's-asset-lib/assets/s nodes/tile.blend
+/media/kono/HDD/Coding/vcb3d/res/table.blend
+/media/kono/HDD/GameDev/gaem/blends/tile.blend
+/media/kono/HDD/GameDev/gaems/blends/tile.blend
+/media/kono/HDD/GameDev/Plague/Assets/d.bklend.blend
+/media/kono/HDD/GameDev/Plague/Assets/untitled.blend
+/media/kono/HDD/3D & Art/projects/one offs/head.blend
+/media/kono/HDD/3D & Art/projects/one offs/applebad.blend
+/media/kono/HDD/3D & Art/projects/one offs/mcyeeter.blend
+/media/kono/HDD/3D & Art/projects/one offs/mystic.blend
+/media/kono/568C440D8C43E5D9/Users/aryaa/Downloads/cocn/conc.blend
+/media/kono/HDD/GameDev/Panopticon/blends/player.blend
+/home/kono/Downloads/flow_map_examples.blend
+/media/kono/568C440D8C43E5D9/Users/aryaa/Downloads/skeleton-skin-modifier/source/untitled.blend
+/media/kono/HDD/3D & Art/projects/amelix trailer/shots/railgun.blend

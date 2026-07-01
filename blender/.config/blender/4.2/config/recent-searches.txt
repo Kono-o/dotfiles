@@ -1,0 +1,94 @@
+Input ▸ RGB
+Utilities ▸ Text ▸ Value to String
+Input ▸ Scene ▸ Object Info
+Utilities ▸ Text ▸ String to Curves
+Curve ▸ Operations ▸ Fill Curve
+   Material.002
+Input ▸ Scene ▸ Self Object
+Utilities ▸ Text ▸ Join Strings
+Geometry ▸ Read ▸ Position
+Mesh ▸ Operations ▸ Scale Elements
+Input ▸ Constant ▸ Color
+Mesh ▸ Primitives ▸ Grid
+Instances ▸ Realize Instances
+Geometry ▸ Read ▸ ID
+Mesh ▸ Operations ▸ Triangulate
+Mesh ▸ Operations ▸ Split Edges
+Utilities ▸ Vector ▸ Mix Vector
+Utilities ▸ Vector ▸ Vector Math
+Utilities ▸ Color ▸ Color Ramp
+   Wall
+   Wall2
+   Inner
+Geometry ▸ Operations ▸ Transform Geometry
+Utilities ▸ Vector ▸ Separate XYZ
+Utilities ▸ Math ▸ Mix
+Mesh ▸ Operations ▸ Mesh to Points
+Geometry ▸ Write ▸ Set Position
+Utilities ▸ Vector ▸ Combine XYZ
+Material ▸ Set Material
+Shader ▸ Emission
+Utilities ▸ Math ▸ Math
+Utilities ▸ Math ▸ Map Range
+Geometry ▸ Join Geometry
+   Material.001
+Geometry ▸ Operations ▸ Delete Geometry
+Mesh ▸ Write ▸ Set Shade Smooth
+   Material
+Filter ▸ Glare
+   mc_rgba.png.001
+Input ▸ Attributes ▸ UVMap.002
+Converter ▸ Vector Math
+Converter ▸ Math
+Shader ▸ Volume Scatter
+Color ▸ Hue/Saturation/Value
+Converter ▸ Shader to RGB
+   Texture
+Generate ▸ Subdivision Surface
+Transform ▸ Scale
+Input ▸ Constant ▸ Value
+Utilities ▸ Math
+Filter ▸ Pixelate
+Deform ▸ Displace
+Mesh ▸ Operations ▸ Mesh to Volume
+Point ▸ Distribute Points in Volume
+Instances ▸ Instance on Points
+  Circle.001
+Utilities ▸ Random Value
+Texture ▸ Checker Texture
+   Material.004
+Generate ▸ Mirror
+Generate ▸ Boolean
+Shader ▸ Principled BSDF
+Generate ▸ Array
+Input ▸ Fresnel
+Texture ▸ Wave Texture
+Texture ▸ White Noise Texture
+Texture ▸ Voronoi Texture
+   image.png
+Input ▸ UV Map
+Label
+UVMap
+Input ▸ Attributes ▸ back
+Color ▸ Mix Color
+Vector ▸ Mapping
+   Front.jpeg
+Vector ▸ Normal Map
+Converter ▸ Separate XYZ
+Texture ▸ Noise Texture
+Shader ▸ Mix Shader
+Input ▸ Light Path
+Shader ▸ Transparent BSDF
+Vector ▸ Bump
+Input ▸ Layer Weight
+Input ▸ Geometry
+Converter ▸ Color Ramp
+Converter ▸ Map Range
+Texture ▸ Image Texture
+   cream-box.png
+Mesh ▸ Normals (Alt N) ▸ Flip
+Mesh ▸ Normals (Alt N) ▸ Recalculate Outside|Shift N
+Generate ▸ Solidify
+   eye-box.png
+   neck-box.png
+Generate ▸ Bevel

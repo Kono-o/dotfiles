@@ -1,0 +1,15 @@
+{
+    "Alt-/": "lua:comment.comment",
+    "CtrlUnderscore": "lua:comment.comment",
+
+    "Ctrl-a": "SelectAll",
+    "Ctrl-v": "Paste",
+    "Ctrl-d": "Copy|CopyLine",
+    "Ctrl-l": "CutLine",
+    "Ctrl-k": "Cut",
+
+    "Ctrl-z": "Undo",
+    "Ctrl-x": "Redo",
+
+    "Esc": "Save,Quit",
+}

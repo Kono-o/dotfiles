@@ -1,0 +1,18 @@
+[Bookmarks]
+/media/kono/HDD/GameDev/Plague/
+/media/kono/HDD/GameDev/
+/media/kono/HDD/3D & Art/
+/media/kono/HDD/3D & Art/projects/
+/media/kono/HDD/3D & Art/assets/
+/media/kono/HDD/3D & Art/temp output/
+[Recent]
+/media/kono/HDD/3D & Art/product/
+/media/kono/HDD/3D & Art/portfolio/
+/media/kono/HDD/3D & Art/out/konos/
+/media/kono/HDD/3D & Art/out/
+/media/kono/HDD/3D & Art/assets/obj/game rips/
+/media/kono/HDD/GameDev/gaem/blends/
+/media/kono/HDD/GameDev/gaem/assets/
+/media/kono/HDD/3D & Art/projects/shader practice/
+/media/kono/HDD/3D & Art/assets/kono's-asset-lib/assets/s nodes/
+/media/kono/HDD/Coding/vcb3d/res/

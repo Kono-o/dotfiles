@@ -1,0 +1,22 @@
+Shader ▸ Transparent BSDF
+Shader ▸ Principled BSDF
+Input ▸ RGB
+Color ▸ RGB Curves
+Converter ▸ Combine XYZ
+Converter ▸ Math ▸ Snap
+Converter ▸ Vector Math
+Input ▸ Value
+Filter ▸ Dilate/Erode
+Color ▸ Set Alpha
+Utilities ▸ Math
+Utilities ▸ Mix
+Transform ▸ Scale
+Input ▸ Constant ▸ Value
+Input ▸ Texture Coordinate
+Converter ▸ Color Ramp
+Color ▸ Mix Color ▸ Hue
+Color ▸ Hue/Saturation/Value
+Texture ▸ Image Texture
+Converter ▸ Separate XYZ
+Converter ▸ Math
+Shader ▸ Emission

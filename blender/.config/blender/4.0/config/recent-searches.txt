@@ -1,0 +1,303 @@
+0 Geometry Nodes
+Curve ▸ Operations ▸ Resample Curve
+Curve ▸ Operations ▸ Curve to Points
+Mesh ▸ Normals (Alt N) ▸ Recalculate Outside|Shift N
+x
+Hair ▸ Deformation ▸ Blend Hair Curves
+Input ▸ Layer Weight
+ 0 Viewer Node
+Col
+   terrain_atlas.terrain.001
+   image_0
+   image_1
+ 0 image_2
+ 0 terrain_atlas.terrain
+Input ▸ Light Path
+ 0 image_3.001
+   image_1.001
+   terrain_atlas.terrain
+   terrain_atlas.terrain.003
+UV ▸ Reset
+Hair ▸ Guides ▸ Braid Hair Curves
+Edit ▸ Vertex Weight Mix
+ F TexDraw
+Deform ▸ Surface Deform
+Utilities ▸ Switch
+Input ▸ Scene ▸ Scene Time
+Geometry ▸ Read ▸ Radius
+Random Value ▸Value
+Shader ▸ Principled Volume
+Attribute ▸ Capture Attribute
+Geometry ▸ Read ▸ Named Attribute
+Attribute ▸ Store Named Attribute
+card
+   F
+Utilities ▸ Vector ▸ Vector Curves
+Attribute
+Input ▸ Scene ▸ Render Layers
+   Viewer Node
+Transform ▸ Lens Distortion
+Volume ▸ Volume to Mesh
+ 0 pfp.png
+Shader ▸ Glass BSDF
+   mc_metal.png
+   mc_emit.png
+   mc_normal.png
+   ms_mine-Alpha.png
+   Image_0
+   mc_rgba.png
+Shader ▸ Glossy BSDF
+Empty.001
+Empty
+Mesh ▸ Plane
+   Flipbook
+Filter ▸ Glare
+Input ▸ Color Attribute
+C
+ 0 Cloth
+ 0 Cloth.001
+   Tex
+   G
+   Gx
+Generate ▸ Remesh
+Color ▸ Mix ▸ Separate Color
+Color ▸ Mix ▸ Combine Color
+Curve ▸ Read ▸ Curve Handle Positions
+   Tree.001
+   Mud
+Converter ▸ Wavelength
+   Tree
+   diff.png
+   Unlit
+   Trees
+   Island
+  Idle
+  Walk
+F Walk
+  Empty.003Action
+F BezierCurve.002|BezierCurve.001|BezierCurveAction
+0 BezierCurveAction
+  Kelp
+F Kelp
+0 Empty.003Action
+F BezierCurve.001|BezierCurve.001|BezierCurveAction
+F Doctor Armature|Doctor Armature|Walk
+F Armature|Armature|Ik.Grow
+F Armature|Armature|Kelp
+F Armature|Armature|Grow
+Input ▸ Mask
+F Grow
+F Ik.Grow
+Point ▸Candles|Float
+   Island Material
+   Unlit Material
+F Idle
+  Geometry Nodes.003
+Input ▸ Tangent
+Kono's ▸ Parallax Mapper
+   oxidized_cut_copper.png
+   kelp-norm
+Deform ▸ Shrinkwrap
+Utilities ▸ Rotation ▸ Align Euler to Vector
+Utilities ▸ Rotation ▸ Rotation to Axis Angle
+Utilities ▸ Rotation ▸ Rotate Euler
+Edit ▸ Batch Rename...|Ctrl F2
+Shader ▸ Diffuse BSDF
+   env-diff.png
+   hand-norm
+   hand-diff.001
+Input ▸ Attribute
+ 0 Material.002
+   Screenshot_20240122-205926_Nova7.jpg
+Deform ▸ Armature
+   Material.007
+   Material.005
+   Material.012
+   Material.002
+   Material.006
+Color ▸ Color Ramp
+Transform ▸ Scale
+Filter ▸ Pixelate
+   slime_block
+   char
+   Untitled.mp4
+Deform ▸ Displace
+Vector ▸ Displacement
+   flipbook.png
+Shader ▸ Refraction BSDF
+Vector Math ▸Divide
+Converter ▸ Mix
+Group ▸ Glitch Shader
+ 0 Material.001
+UVMap
+   End Portal Shader
+S-Nodes ▸ Pixelate
+ 0 Material
+Generate ▸ Subdivision Surface
+Generate ▸ Mirror
+Curve ▸ Operations ▸ Fill Curve
+Utilities ▸ Text ▸ Value to String
+Input ▸ Constant ▸ Material
+   Material.004
+Mask ▸ Cryptomatte
+Mask ▸ Cryptomatte (Legacy)
+Texture ▸ Wave Texture
+Face Corner ▸UVMap|2D Vector
+Input ▸ Constant ▸ String
+Utilities ▸ Text ▸ String to Curves
+Utilities ▸ Color ▸ Mix Color
+Input ▸ Texture
+   Texture
+   Noise
+Input ▸ Image
+Color ▸ Adjust ▸ Hue/Saturation/Value
+IES Texture ▸Strength
+UVMap.001
+Filter ▸ Dilate/Erode
+Utilities ▸ Math
+Color ▸ Mix ▸ Mix Color
+Color ▸ Mix ▸ Alpha Over
+Color ▸ Set Alpha
+Color ▸ Invert Color
+Generate ▸ Solidify
+Shader ▸ Specular BSDF
+Input ▸ Scene ▸ Image Info
+Input ▸ Constant ▸ Image
+   Bad Apple!! [4K 60fps] w_ English & Japanese Subtitles (202
+Mesh ▸ UV ▸ UV Unwrap
+Group ▸ Group Input
+Face Corner ▸Tile|2D Vector
+UV ▸ Flipbook
+   powder_snow.png
+Converter ▸ Separate Color
+Converter ▸ Combine XYZ
+Converter ▸ Combine Color
+Texture ▸ White Noise Texture
+Color ▸ Brightness/Contrast
+ 0 blocks.png
+   Collection
+Input ▸ Camera Data
+Texture ▸ Sky Texture
+   water_stretch
+Mesh ▸ Operations ▸ Mesh to Volume
+Point ▸ Distribute Points in Volume
+Mesh ▸ Primitives ▸ Cube
+Utilities ▸ Math ▸ Mix
+Deform ▸ Cast
+Input ▸ Ambient Occlusion
+Point ▸ Distribute Points on Faces
+Mesh ▸ Primitives ▸ Ico Sphere
+Mesh ▸ Write ▸ Set Shade Smooth
+Geometry ▸ Join Geometry
+   Material.003
+Input ▸ Attributes ▸ .corner_edge
+   Render Result
+Filter ▸ Blur ▸ Blur
+Utilities ▸ Repeat Zone
+Simulation ▸ Simulation Zone
+Mesh ▸ Read ▸ Shortest Edge Paths
+Mesh ▸ Operations ▸ Edge Paths to Curves
+  Geometry Nodes.001
+Input ▸ Constant ▸ Boolean
+Input ▸ Scene ▸ Self Object
+Curve ▸ Operations ▸ Curve to Mesh
+Mesh ▸ Merge (M) ▸ Collapse
+Geometry ▸ Operations ▸ Delete Geometry
+Utilities ▸ Random Value
+Point ▸e|Float
+Point ▸s|Float
+Utilities ▸ Vector ▸ Separate XYZ
+Utilities ▸ Vector ▸ Combine XYZ
+Geometry ▸ Sample ▸ Sample Index
+Mesh ▸ Primitives ▸ Grid
+Geometry ▸ Read ▸ ID
+Utilities ▸ Rotation ▸ Invert Rotation
+Utilities ▸ Color ▸ Color Ramp
+ 0 Untitled
+   Untitled.001
+   Hex
+   Untitled.004
+   HexTex
+   HexTexture
+   Untitled
+Generate ▸ Edge Split
+Generate ▸ Triangulate
+Texture ▸ Multiple Images
+Texture ▸ Magic Texture
+Geometry ▸ Read ▸ Index
+Utilities ▸ Math ▸ Math
+Point ▸Group|Float
+Instances ▸ Realize Instances
+   Material.001
+Mesh ▸ Normals (Alt N) ▸ Flip
+Shader ▸ Translucent BSDF
+Texture ▸ Musgrave Texture
+Converter ▸ Shader to RGB
+Shader ▸ Principled BSDF
+Vector ▸ Bump
+Vector ▸ Normal Map
+Group ▸ Vector Pixelate
+Generate ▸ Bevel
+Input ▸ UV Map
+Shader ▸ Mix Shader
+Instances ▸ Instance on Points
+Input ▸ Scene ▸ Object Info
+Geometry ▸ Operations ▸ Transform Geometry
+Mesh ▸ Operations ▸ Mesh to Points
+   Red
+F Text
+   Dots Stroke
+   Yellow
+   Main
+Converter ▸ RGB to BW
+   Deter
+Input ▸ RGB
+   Research
+   Med
+   Eso
+   Rec
+Shader ▸ Transparent BSDF
+Generate ▸ Array
+Object ▸ Transform ▸ Randomize Transform
+Color ▸ Hue/Saturation/Value
+
+   FireWall
+   RecPath
+Texture ▸ Checker Texture
+   MainPath
+   Deter.001
+Texture ▸ Brick Texture
+   ResearchPath
+Input ▸ Geometry
+Input ▸ Object Info
+   MedPath
+   Firewall
+   EsoPath
+Texture ▸ Gradient Texture
+Converter ▸ Separate XYZ
+Filter ▸ Filter
+Converter ▸ Vector Math
+Input ▸ Texture Coordinate
+Texture ▸ Noise Texture
+Color ▸ Mix Color
+Converter ▸ Map Range
+Vector ▸ Mapping
+Vector ▸ Vector Pixelate
+Input ▸ Value
+Shader ▸ Emission
+Converter ▸ Math
+Texture ▸ Image Texture
+   conc.png
+Geometry ▸ Read ▸ Position
+Utilities ▸ Vector ▸ Vector Math
+Geometry ▸ Write ▸ Set Position
+Input ▸ Constant ▸ Value
+Utilities ▸ Vector ▸ Mix Vector
+  Geometry Nodes
+Geometry ▸ Operations ▸ Merge by Distance
+Mesh ▸ Operations ▸ Subdivide Mesh
+Utilities ▸ Math ▸ Map Range
+Material ▸ Set Material
+   Material
+Texture ▸ Voronoi Texture
+Converter ▸ Color Ramp

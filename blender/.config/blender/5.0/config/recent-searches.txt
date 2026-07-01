@@ -1,0 +1,185 @@
+Input ▸ RGB
+Converter ▸ Combine XYZ
+Converter ▸ Math ▸ Snap
+Converter ▸ Vector Math
+Utilities ▸ Math
+Utilities ▸ Mix
+Converter ▸ Color Ramp
+Color ▸ Mix Color ▸ Hue
+Converter ▸ Separate XYZ
+Converter ▸ Math
+Utilities ▸ Vector ▸ Mix Vector
+Texture ▸ Environment Texture
+ 0 551870252_1359084755829859_890105423872754379_n.jpg
+   552694860_821544790348988_2045387455727932432_n.jpg
+   ezgif.com-animated-gif-maker_3.gif
+   ezgif.com-animated-gif-maker_4.gif
+   PixVerse_V5.5_Effect_360P_They’re_here_for_me_.mp4
+   Jokers.png
+Input ▸ Object Info
+Input ▸ Texture Coordinate ▸ Object
+Utilities ▸ Vector ▸ Vector Rotate
+rot
+Utilities ▸ Vector ▸ Vector Curves
+Group ▸ Vector Pixelate
+Color ▸ Mix Color ▸ Value
+UVMap.001
+Mesh ▸ Primitives ▸ Mesh Line
+Instances ▸ Instance on Points
+Instances ▸ Rotate Instances
+Utilities ▸ Random Rotation
+Geometry ▸ Read ▸ ID
+Instances ▸ Instance Transform
+Instances ▸ Translate Instances
+Utilities ▸ Random Value
+Color ▸ Mix Color ▸ Color
+chrome
+Utilities ▸ Math ▸ Math ▸ Sine
+Utilities ▸ Math ▸ Math ▸ Absolute
+Input ▸ Texture Coordinate ▸ UV
+Instances ▸ Realize Instances
+Utilities ▸ Vector ▸ Vector Math ▸ Scale
+card
+seed
+Input ▸ Tangent
+   polychrome
+   polychrome.001
+Color ▸ Mix Color ▸ Multiply
+Vector ▸ Vector Pixelate
+Utilities ▸ Math ▸ Math ▸ Greater Than
+Color ▸ Mix Color ▸ Add
+Utilities ▸ Math ▸ Math ▸ Add
+UV ▸ Parallax Mapper
+Utilities ▸ Vector ▸ Vector Math ▸ Modulo
+Input ▸ Geometry ▸ Incoming
+Input ▸ Geometry ▸ True Normal
+Input ▸ Texture Coordinate ▸ Camera
+Input ▸ Camera Data
+Input ▸ Image
+Creative ▸ Kuwahara
+Transform ▸ Scale
+Mask ▸ Double Edge Mask
+Color ▸ Mix Color ▸ Mix
+Filter ▸ Denoise
+Creative ▸ Posterize
+   Jokers.png.001
+Color ▸ Combine Color
+Input ▸ Import ▸ Text (.txt)
+Utilities ▸ Text ▸ String to Curves
+Curve ▸ Operations ▸ Fill Curve
+Geometry ▸ Join Geometry
+Mesh ▸ Operations ▸ Scale Elements
+Input ▸ Constant ▸ Value
+Input ▸ Scene ▸ Active Camera
+Attribute ▸ Capture Attribute
+Attribute ▸ Store Named Attribute
+Geometry ▸ Selection ▸ Box Selection
+Mesh ▸ UV ▸ UV Unwrap
+Input ▸ Constant ▸ String
+Utilities ▸ Text ▸ Join Strings
+
+Color ▸ RGB Curves
+Camera & Lens Effects ▸ Sensor Noise
+Color ▸ Separate Color
+Add ▸ Camera
+Curve ▸ Operations ▸ Fillet Curve
+Curve ▸ Operations ▸ Curve to Mesh
+Curve ▸ Primitives ▸ Curve Line
+Curve ▸ Primitives ▸ Curve Circle
+Move to Collection ▸ New Collection
+Input ▸ Constant ▸ Color
+UVMap
+   Material.003
+  Geometry Nodes.002
+0 Geometry Nodes.001
+  Geometry Nodes
+  Curve to Tube|[geometry_nodes_essentials.blend.001]
+Mesh ▸ Operations ▸ Mesh to Curve
+Generate ▸ Curve to Tube
+Geometry ▸ Material ▸ Set Material
+   Material.005
+Geometry ▸ Operations ▸ Transform Geometry
+   Material
+Mesh ▸ Write ▸ Set Shade Smooth
+Curve ▸ Operations ▸ Resample Curve
+   Material.006
+Input ▸ Curves Info
+Shader ▸ Diffuse BSDF
+   b
+Filter ▸ Dilate/Erode
+Input ▸ Mask
+Color ▸ Set Alpha
+   Material.002
+   g
+   r
+View ▸ Navigation ▸ Walk Navigation
+Input ▸ Geometry ▸ Normal
+Color ▸ Brightness/Contrast
+Color ▸ RGB to BW
+Shader ▸ Translucent BSDF
+Camera & Lens Effects ▸ Vignette
+Filter ▸ Filter
+Input ▸ Attribute
+Input ▸ Color Attribute
+Generate ▸ Mirror
+Generate ▸ Remesh
+Texture ▸ Gabor Texture
+Texture ▸ Voronoi Texture
+Utilities ▸ Vector ▸ Normal
+Displacement ▸ Normal Map
+Utilities ▸ Math ▸ Float Curve
+Input ▸ Fresnel
+Input ▸ Layer Weight
+Shader ▸ Volume Absorption
+Input ▸ Geometry ▸ Position
+Filter ▸ Blur ▸ Blur
+Utilities ▸ Vector ▸ Mapping
+Shader ▸ Emission
+Input ▸ UV Map
+Texture ▸ White Noise Texture
+Input ▸ Geometry
+Utilities ▸ Math ▸ Map Range
+  Scene
+   alessio-soggetti-44oFcp01cVU-unsplash.jpg
+Utilities ▸ Vector ▸ Combine XYZ
+Input ▸ Texture Coordinate
+Texture ▸ Sky Texture
+Shader ▸ Transparent BSDF
+Shader ▸ Mix Shader
+Generate ▸ Bevel
+   Material.014
+Input ▸ Color
+Texture ▸ Gradient Texture
+Shader ▸ Principled BSDF
+Displacement ▸ Bump
+   Material.001
+  Scene.001
+   Material.007
+   Material.012
+   Material.013
+ 0 Material.016
+   Material.010
+Pivot Point (.) ▸ 3D Cursor
+Object ▸ Set Origin ▸ Origin to 3D Cursor
+Color ▸ Invert Color
+Object ▸ Transform ▸ Randomize Transform
+   Cover
+   White
+Texture ▸ Wave Texture
+Utilities ▸ Vector ▸ Separate XYZ
+Utilities ▸ Math ▸ Math
+Input ▸ Value
+Color ▸ Hue/Saturation/Value
+   Blue
+Generate ▸ Array
+Color ▸ Color Ramp
+Geometry ▸ Write ▸ Set Position
+Texture ▸ Noise Texture
+Utilities ▸ Vector ▸ Vector Math
+Texture ▸ Image Texture
+Transform ▸ Lens Distortion
+Utilities ▸ Math ▸ Mix
+Color ▸ Mix Color
+Color ▸ Adjust ▸ Brightness/Contrast
+Color ▸ Adjust ▸ Hue Correct
+Color ▸ Adjust ▸ Hue/Saturation/Value

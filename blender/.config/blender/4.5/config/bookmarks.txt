@@ -1,0 +1,12 @@
+[Bookmarks]
+[Recent]
+/home/kono/Downloads/
+/media/kono/HDD/
+/media/kono/HDD/3d/
+/media/kono/HDD/3d/projects/
+/home/kono/Pictures/
+/media/kono/HDD/3d/assets/font/jetbrains mono/fonts/ttf/
+/home/kono/Documents/
+/media/kono/HDD/3d/assets/wallpapers/
+/media/kono/HDD/3d/projects/amelix-assets/proj/
+/media/kono/HDD/3d/assets/kono's-asset-lib/

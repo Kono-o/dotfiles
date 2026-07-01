@@ -1,0 +1,13 @@
+require("core.options")
+require("core.keymaps")
+require("plugins.lazy")
+require("lazy").setup({
+	require("plugins.tree"),
+	require("plugins.theme"),
+	require("plugins.line"),
+	require("plugins.scope"),
+	require("plugins.cmp"),
+	require("plugins.lsp"),
+	require("plugins.fmt"),
+	require("plugins.misc"),
+})

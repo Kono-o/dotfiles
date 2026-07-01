@@ -1,0 +1,22 @@
+Generate ▸ Bevel
+   checker.png
+Vector ▸ Bump
+   test
+Texture ▸ Checker Texture
+Converter ▸ Color Ramp
+Utilities ▸ Text ▸ Value to String
+Utilities ▸ Text ▸ String to Curves
+Curve ▸ Operations ▸ Fill Curve
+Input ▸ Constant ▸ Material
+Utilities ▸ Math ▸ Math
+Utilities ▸ Vector ▸ Combine XYZ
+Geometry ▸ Operations ▸ Transform Geometry
+Input ▸ Constant ▸ Value
+Mesh ▸ Operations ▸ Scale Elements
+Mesh ▸ Operations ▸ Split Edges
+Shader ▸ Transparent BSDF
+Shader ▸ Principled BSDF
+Color ▸ Mix Color
+Shader ▸ Mix Shader
+Shader ▸ Emission
+Texture ▸ Image Texture

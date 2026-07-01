@@ -1,0 +1,12 @@
+[Bookmarks]
+[Recent]
+/media/kono/HDD/art/
+/media/kono/HDD/3d/assets/font/offbit/
+/media/kono/HDD/3d/assets/font/tamzen/ttf/
+/media/kono/HDD/3d/assets/font/PPBitmap_Font_Pack_-_Free_for_Personal_Use_193ee013-4d0f-492b-8e2f-a8d570a50055/Bitmap Font Pack - Free for Personal Use/
+/media/kono/HDD/3d/assets/font/recoleta/
+/media/kono/HDD/3d/assets/font/sticky pops/
+/media/kono/HDD/3d/assets/font/plush/
+/media/kono/HDD/3d/assets/font/canicule/ttfs/
+/media/kono/HDD/3d/assets/font/vcr osd mono/
+/media/kono/HDD/3d/assets/font/ringift/

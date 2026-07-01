@@ -1,0 +1,12 @@
+[Bookmarks]
+[Recent]
+/media/kono/HDD/dev/nerve-engine/vcb3d/assets/mesh/
+/media/kono/HDD/dev/nerve-engine/vcb3d/assets/tex/
+/media/kono/HDD/
+/media/kono/HDD/dev/nerve-engine/vcb3d/assets/textures/
+/media/kono/HDD/dev/nerve-engine/junk/
+/media/kono/HDD/dev/nerve-engine/vcb3d/assets/font/departure-mono/
+/media/kono/HDD/dev/nerve-engine/vcb3d/assets/font/
+/media/kono/HDD/3D & Art/work/freelance/saket/book/papa/pages/
+/media/kono/HDD/3D & Art/work/freelance/saket/book/papa/
+/media/kono/HDD/3D & Art/work/freelance/saket/book/nous/

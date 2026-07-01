@@ -1,0 +1,20 @@
+/media/kono/HDD/dev/nerve-engine/junk/font.blend
+/media/kono/HDD/dev/nerve-engine/vcb3d/assets/textures/font.blend
+/media/kono/HDD/dev/nerve-engine/junk/custom.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/book/papa/papa.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/book/nous/nous.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/cream/cream.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/neck/neck.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/face/face.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/chest/chest.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/boxes/eye/eye.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/cocobeauty/serum/serum.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/book/book.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/Book/Book.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/Append 2.4.2.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/sleepy.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/coffee.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/package1.blend
+/media/kono/HDD/3D & Art/work/freelance/saket/metal.blend
+/media/kono/HDD/3D & Art/work/kdigital/iron-farm/assets/KD-4KWHCEX/model.blend
+/media/kono/HDD/3D & Art/projects/amelix-assets/proj/1player1jar.blend
