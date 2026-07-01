@@ -1,0 +1,52 @@
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Vim
+*.swp
+*.swo
+*~
+
+# Emacs
+*#
+
+# Backup files
+*.bak
+*.orig
+*.rej
+
+# Logs
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Node
+node_modules/
+
+# Temporary files
+.cache/
+tmp/
+temp/
+
+# Git
+.gitmodules
+
+# Neovim
+nvim/.config/nvim/.netrwhist
+
+# Micro editor
+micro/.config/micro/buffers/
+
+# Blender (only if it appears)
+blender/.config/blender/*/cache/
+
+# Fish history (if it somehow gets copied)
+fish/.config/fish/fish_history
+
+fish/.config/fish/fish_variables
+**/fish_variables
