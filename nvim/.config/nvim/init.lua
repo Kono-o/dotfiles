@@ -10,4 +10,5 @@ require("lazy").setup({
 	require("plugins.lsp"),
 	require("plugins.fmt"),
 	require("plugins.misc"),
+	require("plugins.md"),
 })
