@@ -709,3 +709,6 @@ fish_add_path /home/kono/.opencode/bin
 
 # Pi
 fish_add_path "/home/kono/.local/share/fnm/node-versions/v24.16.0/installation/bin"
+
+# kimi-code
+fish_add_path -g "/home/kono/.kimi-code/bin"
