@@ -65,24 +65,35 @@ global_key_bindings = gears.table.join(
     end, {description = "toggle dashboard", group = "launcher"}),
 
     awful.key({}, "Pause", function()
+        require("configuration.sound").play("screenshot")
         awful.spawn("flameshot gui")
     end, { description = "run flameshot", group = "launcher" }),
 
+    awful.key({ modkey, "Control" }, "s", function()
+        require("configuration.sound").toggle() -- all UI sounds on / off (remembered)
+    end, { description = "toggle UI sounds", group = "awesome" }),
+
     awful.key({ modkey }, "r", function()
-        awful.spawn("rofi -show drun")
-    end, { description = "run rofi", group = "launcher" }),
+        require("configuration.launcher").toggle() -- the app launcher (configuration/launcher.lua)
+    end, { description = "app launcher", group = "launcher" }),
 
     awful.key({ modkey, "Shift" }, "n", function ()
         naughty.notify({
             title = "HEARD A JOKE ONCE.",
             text = "Man goes to doctor. Says he's depressed. Says life seems harsh and cruel. Says he feels all alone in a threatening world where what lies ahead is vague and uncertain. Doctor says, treatment is simple. Great clown Pagliacci is in town tonight. Go and see him. That should pick you up. Man bursts into tears. Says, but doctor...I am Pagliacci.",
-            timeout = 2.5, -- Notification hides after 5 seconds
-            screen = awful.screen.focused(),
-            position = "top_right",
-            border_color = beautiful.accent,
-            font = beautiful.font
+            timeout = 8,
+            appname = "pagliacci",
         })
     end, {description = "Send dummy notification", group = "utility"}),
+
+    awful.key({ modkey }, "BackSpace", function()
+        require("configuration.notifications").dismiss_all()
+    end, { description = "dismiss all notifications", group = "notifications" }),
+
+    awful.key({ modkey, "Shift" }, "BackSpace", function()
+        local n = require("configuration.notifications")
+        n.set_dnd(not n.dnd)
+    end, { description = "toggle do not disturb", group = "notifications" }),
 
     awful.key({ modkey,           }, "s",      hotkeys_popup.show_help,
               {description="show help", group="awesome"}),
@@ -97,8 +108,8 @@ global_key_bindings = gears.table.join(
               {description = "focus next by index", group = "client"}),
     awful.key({ modkey,           }, "k", function () awful.client.focus.byidx(-1) end,
               {description = "focus previous by index", group = "client"}),
-    awful.key({ modkey,           }, "w", function () menu.mymainmenu:show() end,
-              {description = "show main menu", group = "awesome"}),
+    awful.key({ modkey,           }, "w", function () require("configuration.launcher").toggle("windows") end,
+              {description = "window switcher (w/s move, d pick)", group = "client"}),
 
     -- Layout manipulation
     awful.key({ modkey, "Shift"   }, "j", function () awful.client.swap.byidx(  1)    end,
@@ -232,7 +243,6 @@ end
 
 -- --- GLOBAL MOUSE BINDINGS (for the root window) ---
 global_mouse_bindings = gears.table.join(
-    awful.button({ }, 3, function () menu.mymainmenu:toggle() end),
     awful.button({ }, 4, awful.tag.viewnext),
     awful.button({ }, 5, awful.tag.viewprev)
 )

@@ -46,18 +46,16 @@ client.connect_signal("request::titlebars", function(c)
         local bg = wibox.container.background(m, nil, nil, nil)
         bg:buttons(gears.table.join(awful.button({}, 1, nil, cb)))
         bg:connect_signal("mouse::enter", function()
-            bg.bg = hover
-            t.markup = '<span foreground="' .. beautiful.bg_normal .. '">' .. icon .. '</span>'
+            t.markup = '<span foreground="' .. hover .. '">' .. icon .. '</span>'
         end)
         bg:connect_signal("mouse::leave", function()
-            bg.bg = nil
             t.markup = '<span foreground="' .. beautiful.fg_normal .. '">' .. icon .. '</span>'
         end)
         return bg
     end
 
     local title = wibox.widget {
-        markup = esc(c.name),
+        markup = esc(c.name or ""),
         font = beautiful.font,
         align = "center",
         valign = "center",
@@ -65,8 +63,8 @@ client.connect_signal("request::titlebars", function(c)
     }
 
     local function update_title()
-        local fg = c.focus and (beautiful.titlebar_fg_focus or beautiful.fg_focus) or (beautiful.titlebar_fg_normal or beautiful.fg_normal)
-        title.markup = '<span foreground="' .. fg .. '">' .. esc(c.name) .. '</span>'
+        local fg = (client.focus == c) and (beautiful.titlebar_fg_focus or beautiful.fg_focus) or (beautiful.titlebar_fg_normal or beautiful.fg_normal)
+        title.markup = '<span foreground="' .. fg .. '">' .. esc(c.name or "") .. '</span>'
     end
 
     c:connect_signal("property::name", update_title)
@@ -93,7 +91,7 @@ client.connect_signal("request::titlebars", function(c)
         { -- Right
             dope_btn("", beautiful.accent, function() c.floating = not c.floating end),
             dope_btn("", beautiful.accent, function() c.maximized = not c.maximized end),
-            dope_btn("", "#ff3333", function() c:kill() end),
+            dope_btn("", "#ff5470", function() c:kill() end),
             spacing = 0,
             layout = wibox.layout.fixed.horizontal,
         },

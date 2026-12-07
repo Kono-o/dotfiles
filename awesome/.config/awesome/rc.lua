@@ -1,6 +1,7 @@
 pcall(require, "luarocks.loader")
 local awful = require("awful")
 local gears = require("gears")
+require("configuration.perf") -- cheaper textbox updates + spawn output reading (before any widget)
 
 -- Load Debian menu entries (required early for menu/keybinding setup)
 require("awful.autofocus")
@@ -8,15 +9,13 @@ require("awful.hotkeys_popup.keys") -- Hotkeys help widget
 
 -- Load Configuration Modules
 local vars = require("configuration.variables")
+local beautiful = require("beautiful")
+beautiful.init(vars.theme_path)
+
 require("configuration.signals")
 require("configuration.layouts")
 local keys = require("configuration.keybindings")
 local menu = require("configuration.menu")
-
--- Apply Theme and Variablese
-local beautiful = require("beautiful")
-beautiful.init(vars.theme_path)
---beautiful.init(gears.filesystem.get_themes_dir() .. "default/theme.lua")
 
 require("configuration.rules")
 
@@ -27,6 +26,12 @@ require("configuration.autostart")
 -- The wibox_setup module connects to the screen signal
 local wibox_setup = require("configuration.wibox_setup")
 awful.screen.connect_for_each_screen(wibox_setup)
+
+-- Notifications: ascii-styled cards, top right (takes over naughty's popups)
+require("configuration.notifications")
+
+-- App launcher (Mod4+r): loaded now so it can prepare apps + icons in the background
+require("configuration.launcher")
 
 -- Apply Global Key and Mouse Bindings
 root.keys(keys.global_key_bindings)
