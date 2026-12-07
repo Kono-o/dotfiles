@@ -80,6 +80,7 @@ local function save_cache()
 	end
 	f:close()
 end
+local nice_name -- (defined with RENAME below; the cache loader uses it)
 local function load_cache()
 	local f = io.open(CACHE)
 	if not f then return end
@@ -91,6 +92,7 @@ local function load_cache()
 			local e = {}
 			for k, key in ipairs(FIELDS) do e[key] = v[k] end
 			if e.icon == "" then e.icon = nil end
+			e.name = nice_name(e.name) -- (caches written before the renames)
 			e.terminal = v[#FIELDS + 1] == "1"
 			local path = v[#FIELDS + 2]
 			if e.icon and path ~= "" then icon_cache[e.icon] = path end
@@ -110,6 +112,38 @@ local function in_list(list, item)
 	for x in (list or ""):gmatch("[^;]+") do if x:lower() == item then return true end end
 	return false
 end
+-- shorter, everyday names (the original stays searchable: "google" still finds Chrome)
+local RENAME = {
+	["Google Chrome"] = "Chrome", ["Zen Browser"] = "Zen", ["GitHub Desktop"] = "GitHub",
+	["Visual Studio Code"] = "VS Code", ["Figma Linux"] = "Figma", ["Telegram Desktop"] = "Telegram",
+	["Thunar File Manager"] = "Thunar", ["OBS Studio"] = "OBS", ["Tor Browser"] = "Tor",
+	["Tor Browser Launcher Settings"] = "Tor Settings", ["Minecraft Launcher"] = "Minecraft",
+	["Minecraft Bedrock Launcher"] = "Minecraft Bedrock", ["Prism Launcher"] = "Prism",
+	["Hytale Launcher"] = "Hytale", ["Houdini Launcher"] = "Houdini", ["ArtCraft Launcher"] = "ArtCraft",
+	["JetBrains Toolbox"] = "Toolbox", ["PyCharm Professional"] = "PyCharm", ["btop++"] = "btop",
+	["Htop"] = "htop", ["NVIDIA X Server Settings"] = "NVIDIA Settings",
+	["PulseAudio Volume Control"] = "Volume Control", ["Synaptic Package Manager"] = "Synaptic",
+	["Advanced Network Configuration"] = "Network Connections", ["Steam Linux Runtime"] = "Steam Runtime",
+	["DeSmuME (Gtk)"] = "DeSmuME", ["Qalculate!"] = "Qalculate", ["T3 Code (Beta)"] = "T3 Code",
+	["SCP: Secret Laboratory"] = "SCP: SL", ["Pacman for Console"] = "Pacman",
+	["Kvantum Manager"] = "Kvantum", ["Start Syncthing"] = "Syncthing", ["Syncthing Web UI"] = "Syncthing UI",
+	["USB Image Writer"] = "USB Writer", ["USB Stick Formatter"] = "USB Formatter",
+	["Passwords and Keys"] = "Passwords", ["Removable Drives and Media"] = "Removable Media",
+	["Main Menu"] = "Menu Editor", ["Login Window"] = "Login Screen",
+	["Customize Look and Feel"] = "Look and Feel", ["Firewall Configuration"] = "Firewall",
+	["Subnautica Below Zero"] = "Subnautica BZ", ["IBus Preferences"] = "IBus",
+	["Qt5 Settings"] = "Qt Settings", ["Virtual Circuit Board"] = "VCB",
+	["LibreOffice"] = "LibreOffice", ["LibreOffice Writer"] = "Writer", ["LibreOffice Calc"] = "Calc",
+	["LibreOffice Impress"] = "Impress", ["LibreOffice Draw"] = "Draw", ["LibreOffice Base"] = "Base",
+	["LibreOffice Math"] = "Math",
+}
+function nice_name(n) -- (declared above load_cache)
+	-- drop version numbers and parenthesised builds: "RustRover 2025.3.1", "LibreOffice 26.8 Calc",
+	-- "Steam Linux Runtime 3.0 (sniper)"
+	local base = n:gsub("%s+%(%a+%)$", ""):gsub("%s+v?%d+%.[%.%d]*", "") -- (dotted versions only: "Risk of Rain 2" stays):gsub("%s+", " ")
+	return RENAME[n] or RENAME[base] or base
+end
+
 local function parse(path)
 	local f = io.open(path)
 	if not f then return nil end
@@ -130,7 +164,7 @@ local function parse(path)
 	if in_list(e.NotShowIn, "awesome") then return nil end
 	local cmd = e.Exec:gsub("%%[fFuUdDnNickvm]", ""):gsub("%%%%", "%%"):gsub("%s+$", "")
 	return {
-		name = e.Name, generic = e.GenericName or "", comment = e.Comment or "",
+		name = nice_name(e.Name), generic = e.GenericName or "", comment = e.Comment or "",
 		icon = e.Icon, cmd = cmd, terminal = e.Terminal == "true",
 		hay = (e.Name .. " " .. (e.GenericName or "") .. " " .. (e.Keywords or "") .. " " .. cmd):lower(),
 	}
@@ -815,7 +849,7 @@ end
 function remove_window(idx)
 	local e = state.results[idx]
 	if not (e and e.client) then return end
-	if e.client.valid then e.client:kill() end
+	require("configuration.closer").close(e.client)
 	table.remove(state.results, idx)
 	local n = #state.results
 	state.sel = math.max(1, math.min(state.sel, n))

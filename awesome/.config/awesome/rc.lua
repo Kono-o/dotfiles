@@ -32,6 +32,7 @@ require("configuration.notifications")
 
 -- App launcher (Mod4+r): loaded now so it can prepare apps + icons in the background
 require("configuration.launcher")
+require("configuration.scratch")
 
 -- Apply Global Key and Mouse Bindings
 root.keys(keys.global_key_bindings)

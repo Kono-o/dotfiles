@@ -91,7 +91,7 @@ client.connect_signal("request::titlebars", function(c)
         { -- Right
             dope_btn("", beautiful.accent, function() c.floating = not c.floating end),
             dope_btn("", beautiful.accent, function() c.maximized = not c.maximized end),
-            dope_btn("", "#ff5470", function() c:kill() end),
+            dope_btn("", "#ff5470", function() require("configuration.closer").close(c) end),
             spacing = 0,
             layout = wibox.layout.fixed.horizontal,
         },

@@ -1,0 +1,13 @@
+* {
+    accent: #dd0033;
+    white: #FFFFFF;
+    black: #000000;
+    search: #ff7385;
+    text: #ffffff;
+    bg:	rgba(30, 30, 30, 0.4);
+    bg2: rgba(30, 30, 30, 0.6);
+    sel: #8b6eff;
+    unsel: #554085;
+    active: #7bff4f;
+    urgent: #ffd64f;
+} 

@@ -1,192 +1,514 @@
+# starship — styled like the awesome desktop (~/.config/awesome)
+# The desktop's shapes, squares only: a ░▒▓ fade in on the left, ▓▒░ after the user and
+# ░▒▓ into the time at the right edge; everything else is a solid colour tile in bold
+# [ ] brackets (a darker shade of its colour), like the bar's [████] cells.
+#
+#   ░▒▓ 󰣭  kono ▓▒░ [ cfg/awesome ] [  master ] [ !2?3 ]    [ 󰢱 5.4 ] [ took 3s ] ░▒▓ 00:28
+#   >
+#
+# Extras show only when they matter: root / sudo / ssh / nested shells / containers / nix /
+# direnv / a detached HEAD / low memory or battery / a failed command (code + signal) /
+# a slow command (and a desktop notification past 45 s).
 
-
+"$schema" = 'https://starship.rs/config-schema.json'
 add_newline = true
-continuation_prompt = "[▸▹ ](dimmed white)"
+palette = "kono"
+continuation_prompt = '[> ](empty)'
+command_timeout = 800   # (ms) a slow tool version check never stalls the prompt
+scan_timeout = 40
 
 format = """
-[](fg:green)\
 $os\
 $username\
+$hostname\
+$localip\
+$container\
+$shlvl\
+$sudo\
 $directory\
 $git_branch\
+$git_commit\
+$git_state\
 $git_status\
+$git_metrics\
+$nix_shell\
+$direnv\
 $fill\
+$docker_context\
+$kubernetes\
 $package\
 $c\
 $cpp\
 $cmake\
-$cobol\
-$daml\
+$golang\
+$lua\
+$nodejs\
+$python\
+$rust\
+$java\
+$zig\
 $dart\
 $deno\
-$dotnet\
-$elixir\
-$elm\
-$erlang\
-$fennel\
-$golang\
-$guix_shell\
-$haskell\
-$haxe\
-$helm\
-$java\
-$julia\
-$kotlin\
-$gradle\
-$lua\
-$nim\
-$nodejs\
-$ocaml\
-$opa\
-$perl\
-$php\
-$pulumi\
-$purescript\
-$python\
-$raku\
-$rlang\
-$red\
 $ruby\
-$rust\
-$scala\
-$solidity\
+$php\
+$kotlin\
+$haskell\
 $swift\
-$terraform\
-$vlang\
-$vagrant\
-$zig\
-$buf\
+$elixir\
+$julia\
+$nim\
+$ocaml\
+$perl\
+$scala\
+$dotnet\
 $conda\
-$pixi\
-$meson\
-$spack\
-$aws\
-$gcloud\
-$openstack\
-$azure\
-$crystal\
-$custom\
+$terraform\
+$memory_usage\
+$battery\
+$status\
+$cmd_duration\
+$jobs\
+$time\
 $line_break\
 $character"""
+
+# the shell's name on the input line's far side, only when it isn't your usual fish
+right_format = '$shell'
+
+# the desktop's palette (configuration/wibox_components.lua)
+[palettes.kono]
+ink      = "#0b0a10"   # text on coloured blocks
+text     = "#dadaf8"
+bright   = "#f2f5fb"
+muted    = "#9fa2ce"
+faint    = "#3a4252"   # rules
+track    = "#1c2130"   # the dark tile behind git status
+empty    = "#5b6298"
+accent   = "#8b6cff"
+cyan     = "#1fd4f5"
+green    = "#2ee88f"
+yellow   = "#ffc531"
+peach    = "#ff8743"
+red      = "#ff4d6a"
+kill     = "#ff2052"
+pink     = "#ff4fc3"
+lavender = "#a685ff"
+# darker shades: the [ ] brackets around each tile
+accent_d   = "#534099"
+cyan_d     = "#127f93"
+green_d    = "#1b8b55"
+kill_d     = "#991331"
+lavender_d = "#634f99"
+muted_d    = "#5f617b"
+peach_d    = "#995128"
+pink_d     = "#992f75"
+red_d      = "#992e3f"
+yellow_d   = "#99761d"
 
 [fill]
 symbol = ' '
 
+# > yellow when fine, red after a failure
 [character]
-success_symbol = "[>](bold purple)"
-error_symbol = "[!>](bold bright-red)"
+success_symbol = '[>](bold yellow)'
+error_symbol = '[>](bold kill)'
+vimcmd_symbol = '[<](bold lavender)'
 
-[os.symbols]
-Windows = ""
-Ubuntu = "󰕈"
-SUSE = ""
-Raspbian = "󰐿"
-Mint = "󰣭"
-Macos = "󰀵"
-Manjaro = ""
-Linux = "󰌽"
-Gentoo = "󰣨"
-Fedora = "󰣛"
-Alpine = ""
-Amazon = ""
-Android = ""
-Arch = "󰣇"
-Artix = "󰣇"
-CentOS = ""
-Debian = "󰣚"
-Redhat = "󱄛"
-RedHatEnterprise = "󱄛"
-
+# ── the host block: ░▒▓ fade in, green OS tile, purple user tile, ▓▒░ fade out ──
 [os]
 disabled = false
-style = "bg:green fg:black"
+style = 'bg:green fg:ink'
+format = '[░▒▓](fg:green)[ $symbol ]($style)'
+
+[os.symbols]
+Mint = "󰣭"
+Ubuntu = "󰕈"
+Debian = "󰣚"
+Arch = "󰣇"
+Fedora = "󰣛"
+Linux = "󰌽"
+Macos = "󰀵"
+Windows = ""
 
 [username]
 show_always = true
-style_user = "bold bg:green fg:black"
-style_root = "bold bg:green fg:black"
-format = '[ $user]($style)[ ](green)'
+style_user = 'bg:accent fg:ink bold'
+style_root = 'bg:kill fg:ink bold'
+format = '[ $user ]($style)[▓▒░](fg:accent)'
 
+[hostname]
+ssh_only = true
+style = 'bg:yellow fg:ink'
+format = '[\[](bold fg:yellow_d)[ @$hostname ]($style)[\]](bold fg:yellow_d)'
+
+# your LAN address, only over SSH (so you can tell machines apart)
+[localip]
+ssh_only = true
+disabled = false
+style = 'muted'
+format = ' [$localipv4]($style)'
+
+# inside a container / toolbox / distrobox
+[container]
+symbol = "󰏖"
+style = 'bg:peach fg:ink bold'
+format = '[\[](bold fg:peach_d)[ $symbol $name ]($style)[\]](bold fg:peach_d)'
+
+# nested shells (a shell inside a shell): ↳3…
+[shlvl]
+disabled = false
+threshold = 3   # (a terminal opened from the desktop is already level 2)
+symbol = "↳"
+style = 'bold yellow'
+format = ' [$symbol$shlvl]($style)'
+
+# a cached sudo password: you can sudo without typing it
+[sudo]
+disabled = false
+symbol = "󰌾"
+style = 'bold kill'
+format = ' [$symbol]($style)'
+
+# ── the folder: bold yellow text in dim yellow [ ] (no tile) ──
 [directory]
 truncation_length = 3
-use_os_path_sep = true
-style = "bold purple"
-format = '[in](bright-blue) [$path](bold underline blue)[$read_only]($read_only_style)'
-repo_root_style = "bold fg:black bg:purple"
-repo_root_format = '[in](bright-blue) [](bold purple)[$before_root_path]($before_repo_root_style)[$repo_root]($repo_root_style)[$path](bold purple)[$read_only]($read_only_style)[](bold purple)'
+truncate_to_repo = true    # inside a repo: the path starts at its root
+home_symbol = "~"
+fish_style_pwd_dir_length = 1  # cut parents show as one letter
+truncation_symbol = "…/"
+style = 'bold yellow'
+read_only = " 󰌾"
+read_only_style = 'bold kill'
+format = ' [\[](bold fg:yellow_d)[ $path]($style)[$read_only]($read_only_style)[ \]](bold fg:yellow_d)'
+# (no repo_root_format: it prints nothing in folders reached through a symlink into a
+#  repo, like ~/.config/awesome → ~/dotfiles/…)
 
+# known places get a short tag instead of a long path
+[directory.substitutions]
+"~/dotfiles" = "󰒓 dots"
+"~/.config" = " cfg"
+"~/Downloads" = "󰇚 dl"
+"~/Documents" = "󰈙 docs"
+"/media/kono/HDD" = "󰋊 hdd"
+
+# ── git: a pink branch tile, then the status on a dark tile ──
 [git_branch]
-symbol = ''
-format = " [on](bright-blue) [$symbol $branch(:$remote_branch)]($style) "
-style = "bold blue"
-truncation_symbol = "⋯"
-truncation_length = 11
+symbol = ""
+style = 'bg:pink fg:ink bold'
+truncation_length = 18
+truncation_symbol = "…"
 only_attached = true
+format = ' [\[](bold fg:pink_d)[ $symbol $branch(:$remote_branch) ]($style)[\]](bold fg:pink_d)'
+
+# detached HEAD: the commit (and its tag), since there's no branch name to show
+[git_commit]
+only_detached = true
+tag_disabled = false
+tag_symbol = " 󰓹 "
+commit_hash_length = 7
+style = 'bg:lavender fg:ink bold'
+format = ' [\[](bold fg:lavender_d)[ 󰜘 $hash$tag ]($style)[\]](bold fg:lavender_d)'
+
+[git_state]
+style = 'bg:yellow fg:ink bold'
+format = ' [\[](bold fg:yellow_d)[ $state( $progress_current/$progress_total) ]($style)[\]](bold fg:yellow_d)'
 
 [git_status]
-staged = "+"
-modified = "!"
-untracked = "?"
-renamed = "r"
-deleted = "x"
-conflicted = "≠"
-ahead = ">"
-behind = "<"
-diverged = "<>"
-up_to_date = ""
-format = '([\[$all_status$ahead_behind\]]($style))'
-style = "bold bright-red"
+staged = '[+$count](bg:track fg:green)'
+modified = '[!$count](bg:track fg:yellow)'
+untracked = '[?$count](bg:track fg:muted)'
+renamed = '[r$count](bg:track fg:cyan)'
+deleted = '[x$count](bg:track fg:red)'
+conflicted = '[≠$count](bg:track fg:kill)'
+stashed = '[≡$count](bg:track fg:empty)'
+ahead = '[↑$count](bg:track fg:green)'
+behind = '[↓$count](bg:track fg:peach)'
+diverged = '[↑$ahead_count↓$behind_count](bg:track fg:pink)'
+up_to_date = ''
+style = 'bg:track'
+format = '( [\[](bold fg:faint)[ ]($style)$all_status$ahead_behind[ ]($style)[\]](bold fg:faint))'
 
-[lua]
-symbol = "󰢱"
-format = " []($style)[$symbol ($version)](bold fg:black bg:blue)[]($style)"
-version_format = "${raw}"
-style = "bold blue"
+# lines added / removed in the working tree
+[git_metrics]
+disabled = false
+added_style = 'green'
+deleted_style = 'red'
+only_nonzero_diffs = true
+format = '( [+$added]($added_style)[/](faint)[-$deleted]($deleted_style))'
 
-[nodejs]
-symbol = ""
-format = " []($style)[$symbol ($version)](bold fg:black bg:green)[]($style)"
-version_format = "${raw}"
-style = "bold green"
+# ── environments ──
+[nix_shell]
+symbol = "󱄅"
+style = 'bold cyan'
+impure_msg = ""
+pure_msg = "pure"
+format = ' [$symbol( $state)( $name)]($style)'
 
-[python]
-symbol = "󰌠"
-format = " []($style)[$symbol ($version)](bold fg:black bg:bright-cyan)[]($style)"
-version_format = "${raw}"
-style = "bold bright-cyan"
+# direnv: shows when an .envrc is around, red if it's blocked
+[direnv]
+disabled = false
+symbol = "󰐍 env"
+style = 'green'
+allowed_msg = ""
+not_allowed_msg = " blocked"
+denied_msg = " denied"
+loaded_msg = ""
+unloaded_msg = " off"
+format = ' [$symbol$allowed$loaded]($style)'
 
-[rust]
-symbol = "󱘗"
-format = " []($style)[$symbol ($version)](bold fg:black bg:red)[]($style)"
-version_format = "${raw}"
-style = "bold red"
+# ── right side: [ bracketed ] tiles, like the bar's [████] ──
+[docker_context]
+symbol = "󰡨"
+style = 'bg:cyan fg:ink'
+only_with_files = true
+format = ' [\[](bold fg:cyan_d)[ $symbol $context ]($style)[\]](bold fg:cyan_d)'
 
-[c]
-symbol = ""
-format = " []($style)[$symbol ($version)](bold fg:black bg:yellow)[]($style)"
-version_format = "${raw}"
-style = "bold yellow"
+[kubernetes]
+disabled = false
+symbol = "󱃾"
+style = 'bg:accent fg:ink'
+format = ' [\[](bold fg:accent_d)[ $symbol $context( · $namespace) ]($style)[\]](bold fg:accent_d)'
+# only in folders that look like k8s work
+detect_files = ["kustomization.yaml", "Chart.yaml", "skaffold.yaml"]
+detect_folders = ["k8s", "manifests", "helm"]
 
-[cpp]
-symbol = ""
-format = " []($style)[$symbol ($version)](bold fg:black bg:yellow)[]($style)"
-version_format = "${raw}"
-style = "bold yellow"
+# memory: only when it's getting full (≥ 85%)
+[memory_usage]
+disabled = false
+threshold = 85
+symbol = "󰍛"
+style = 'bg:peach fg:ink bold'
+format = ' [\[](bold fg:peach_d)[ $symbol $ram_pct ]($style)[\]](bold fg:peach_d)'
 
-[cmake]
-symbol = ""
-format = " [via](purple) []($style)[$symbol $version](bold fg:black bg:white)[]($style)"
-version_format = "${raw}"
-style = "white"
+# battery (laptops only — hidden when there's none): below 20% yellow, below 10% red
+[battery]
+full_symbol = "󰁹"
+charging_symbol = "󰂄"
+discharging_symbol = "󰂃"
+unknown_symbol = "󰂑"
+empty_symbol = "󰂎"
+format = ' [$symbol$percentage]($style)'
 
-[golang]
-symbol = ""
-format = " []($style)[$symbol ($version)](bold fg:black bg:blue)[]($style)"
-version_format = "${raw}"
-style = "bold blue"
+[[battery.display]]
+threshold = 10
+style = 'bold kill'
+
+[[battery.display]]
+threshold = 20
+style = 'bold yellow'
+
+# the last command's exit: the code, what it means, and the signal if killed by one
+[status]
+disabled = false
+symbol = "✕"
+not_executable_symbol = "󰂭"
+not_found_symbol = "?"
+sigint_symbol = "^C"
+signal_symbol = "⚡"
+map_symbol = true
+recognize_signal_code = true
+pipestatus = true
+pipestatus_separator = '[|](bg:kill fg:ink)'
+pipestatus_segment_format = '[$status](bg:kill fg:ink)'
+style = 'bg:kill fg:ink bold'
+format = ' [\[](bold fg:kill_d)[ $symbol $status( $signal_name) ]($style)[\]](bold fg:kill_d)'
+pipestatus_format = ' [\[](bold fg:kill_d)[ ](bg:kill)$pipestatus[ → ](bg:kill fg:ink)[$symbol $status( $signal_name) ]($style)[\]](bold fg:kill_d)'
+
+# how long the last command took (only when it's slow)
+[cmd_duration]
+min_time = 2000
+show_milliseconds = false
+show_notifications = true   # a desktop notification when a command over 45 s finishes
+min_time_to_notify = 45000
+style = 'bg:yellow fg:ink bold'
+format = ' [\[](bold fg:yellow_d)[ took $duration ]($style)[\]](bold fg:yellow_d)'
+
+[jobs]
+symbol = "⚙"
+style = 'bg:peach fg:ink bold'
+format = ' [\[](bold fg:peach_d)[ $symbol$number ]($style)[\]](bold fg:peach_d)'
+
+# the time closes the line: ░▒▓ fading into a white tile at the right edge
+[time]
+disabled = false
+time_format = "%H:%M"
+style = 'bg:bright fg:ink bold'
+format = ' [░▒▓](fg:bright)[ $time ]($style)'
+
+# the shell's name, only when it isn't your usual fish (bash / zsh / nu…)
+[shell]
+disabled = false
+fish_indicator = ""
+bash_indicator = "bash"
+zsh_indicator = "zsh"
+nu_indicator = "nu"
+powershell_indicator = "pwsh"
+unknown_indicator = "sh"
+style = 'empty'
+format = '[$indicator]($style)'
+
+# ── languages: a [ bracketed ] tile in each language's own colour ──
 
 [package]
 symbol = "󰏗"
-format = " []($style)[$symbol $version](bold fg:black bg:blue)[]($style) [in](bright-blue)"
+style = 'bg:accent fg:ink'
 version_format = "${raw}"
-style = "bold blue"
+display_private = false
+format = ' [\[](bold fg:accent_d)[ $symbol( $version) ]($style)[\]](bold fg:accent_d)'
+
+[c]
+symbol = ""
+style = 'bg:yellow fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:yellow_d)[ $symbol( $version) ]($style)[\]](bold fg:yellow_d)'
+
+[cpp]
+symbol = ""
+style = 'bg:yellow fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:yellow_d)[ $symbol( $version) ]($style)[\]](bold fg:yellow_d)'
+
+[cmake]
+symbol = ""
+style = 'bg:muted fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:muted_d)[ $symbol( $version) ]($style)[\]](bold fg:muted_d)'
+
+[golang]
+symbol = ""
+style = 'bg:cyan fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:cyan_d)[ $symbol( $version) ]($style)[\]](bold fg:cyan_d)'
+
+[lua]
+symbol = "󰢱"
+style = 'bg:accent fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:accent_d)[ $symbol( $version) ]($style)[\]](bold fg:accent_d)'
+
+[nodejs]
+symbol = ""
+style = 'bg:green fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:green_d)[ $symbol( $version) ]($style)[\]](bold fg:green_d)'
+
+[python]
+symbol = "󰌠"
+style = 'bg:cyan fg:ink'
+version_format = "${raw}"
+python_binary = ["python3", "python"]
+format = ' [\[](bold fg:cyan_d)[ $symbol( $version)( · $virtualenv) ]($style)[\]](bold fg:cyan_d)'
+
+[rust]
+symbol = "󱘗"
+style = 'bg:peach fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:peach_d)[ $symbol( $version) ]($style)[\]](bold fg:peach_d)'
+
+[java]
+symbol = ""
+style = 'bg:red fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:red_d)[ $symbol( $version) ]($style)[\]](bold fg:red_d)'
+
+[zig]
+symbol = ""
+style = 'bg:yellow fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:yellow_d)[ $symbol( $version) ]($style)[\]](bold fg:yellow_d)'
+
+[dart]
+symbol = ""
+style = 'bg:cyan fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:cyan_d)[ $symbol( $version) ]($style)[\]](bold fg:cyan_d)'
+
+[deno]
+symbol = ""
+style = 'bg:green fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:green_d)[ $symbol( $version) ]($style)[\]](bold fg:green_d)'
+
+[ruby]
+symbol = ""
+style = 'bg:red fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:red_d)[ $symbol( $version) ]($style)[\]](bold fg:red_d)'
+
+[php]
+symbol = ""
+style = 'bg:lavender fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:lavender_d)[ $symbol( $version) ]($style)[\]](bold fg:lavender_d)'
+
+[kotlin]
+symbol = ""
+style = 'bg:lavender fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:lavender_d)[ $symbol( $version) ]($style)[\]](bold fg:lavender_d)'
+
+[haskell]
+symbol = ""
+style = 'bg:lavender fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:lavender_d)[ $symbol( $version) ]($style)[\]](bold fg:lavender_d)'
+
+[swift]
+symbol = ""
+style = 'bg:peach fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:peach_d)[ $symbol( $version) ]($style)[\]](bold fg:peach_d)'
+
+[elixir]
+symbol = ""
+style = 'bg:lavender fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:lavender_d)[ $symbol( $version) ]($style)[\]](bold fg:lavender_d)'
+
+[julia]
+symbol = ""
+style = 'bg:green fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:green_d)[ $symbol( $version) ]($style)[\]](bold fg:green_d)'
+
+[nim]
+symbol = ""
+style = 'bg:yellow fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:yellow_d)[ $symbol( $version) ]($style)[\]](bold fg:yellow_d)'
+
+[ocaml]
+symbol = ""
+style = 'bg:peach fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:peach_d)[ $symbol( $version) ]($style)[\]](bold fg:peach_d)'
+
+[perl]
+symbol = ""
+style = 'bg:cyan fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:cyan_d)[ $symbol( $version) ]($style)[\]](bold fg:cyan_d)'
+
+[scala]
+symbol = ""
+style = 'bg:red fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:red_d)[ $symbol( $version) ]($style)[\]](bold fg:red_d)'
+
+[dotnet]
+symbol = "󰪮"
+style = 'bg:lavender fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:lavender_d)[ $symbol( $version) ]($style)[\]](bold fg:lavender_d)'
+
+[conda]
+symbol = ""
+style = 'bg:green fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:green_d)[ $symbol( $version) ]($style)[\]](bold fg:green_d)'
+
+[terraform]
+symbol = "󱁢"
+style = 'bg:lavender fg:ink'
+version_format = "${raw}"
+format = ' [\[](bold fg:lavender_d)[ $symbol( $version) ]($style)[\]](bold fg:lavender_d)'

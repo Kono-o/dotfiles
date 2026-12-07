@@ -35,3 +35,7 @@ export PATH="$PATH:/home/kono/.local/share/JetBrains/Toolbox/scripts"
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
 export QT_QPA_PLATFORMTHEME=gtk3
+
+
+# Added by Antigravity CLI installer
+export PATH="/home/kono/.local/bin:$PATH"

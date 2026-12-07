@@ -10,4 +10,7 @@
     unsel: #554085;
     active: #7bff4f;
     urgent: #ffd64f;
+    surface: rgba(30, 10, 14, 0.85);
+    selbg: rgba(221, 0, 51, 0.22);
+    muted: #996f78;
 } 

@@ -17,7 +17,7 @@ client_key_bindings = gears.table.join(
             c:raise()
         end,
         {description = "toggle fullscreen", group = "client"}),
-    awful.key({ modkey, "Shift"   }, "c",      function (c) c:kill()                         end,
+    awful.key({ modkey, "Shift"   }, "c",      function (c) require("configuration.closer").close(c) end,
               {description = "close", group = "client"}),
     awful.key({ modkey, "Control" }, "space",  awful.client.floating.toggle                     ,
               {description = "toggle floating", group = "client"}),
@@ -72,6 +72,10 @@ global_key_bindings = gears.table.join(
     awful.key({ modkey, "Control" }, "s", function()
         require("configuration.sound").toggle() -- all UI sounds on / off (remembered)
     end, { description = "toggle UI sounds", group = "awesome" }),
+
+    awful.key({ modkey }, "e", function()
+        require("configuration.scratch").toggle() -- throwaway terminal (configuration/scratch.lua)
+    end, { description = "scratch terminal", group = "launcher" }),
 
     awful.key({ modkey }, "r", function()
         require("configuration.launcher").toggle() -- the app launcher (configuration/launcher.lua)
@@ -130,7 +134,7 @@ global_key_bindings = gears.table.join(
         {description = "go back", group = "client"}),
 
     -- Standard program
-    awful.key({ modkey,           }, "Return", function () awful.spawn(terminal) end,
+    awful.key({ modkey,           }, "Return", function () require("configuration.term").open() end, -- (instant: a spare kept ready)
               {description = "open a terminal", group = "launcher"}),
     awful.key({ modkey, "Control" }, "r", awesome.restart,
               {description = "reload awesome", group = "awesome"}),

@@ -155,10 +155,10 @@ return function(s, group)
 				client.focus = c
 				c:raise()
 			end,
-			commit = function() local c = r.c; if c and c.valid then c:kill() end end,
+			commit = function() require("configuration.closer").close(r.c) end,
 		})
 		box:buttons(gears.table.join(
-			awful.button({}, 2, function() local c = r.c; if c and c.valid then c:kill() end end),
+			awful.button({}, 2, function() require("configuration.closer").close(r.c) end),
 			-- right click: minimise, but only a window that's open (already minimised → nothing)
 			awful.button({}, 3, function() local c = r.c; if c and c.valid and not c.minimized then c.minimized = true end end)
 		))

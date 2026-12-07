@@ -1,13 +1,16 @@
 * {
-    accent: #7547ff;
-    white: #FFFFFF;
-    black: #000000;
-    search: #9d94e0;
-    text: #cbb3ff;
-    bg:	rgba(0, 0, 0, 1.0);
-    bg2: rgba(30, 30, 30, 0.0);
-    sel: #8b6eff;
-    unsel: #554085;
-    active: #88FFB3;
-    urgent: #FF88AD;
-} 
+    accent: #a563ad;
+    white: #fff7ff;
+    black: #0c0b10;
+    search: #bd84ad;
+    text: #bdadbd;
+    bg: #000000;
+    bg2: rgba(0, 0, 0, 0.0);
+    sel: #a563ad;
+    unsel: #4a294a;
+    active: #8fd9b0;
+    urgent: #ef4a21;
+    surface: #16141c;
+    selbg: #84428c;
+    muted: #6b637b;
+}

@@ -106,7 +106,7 @@ end
 
 -- close a client the way the swipe does (used by the A key in the switcher too)
 function M.close(c)
-	if c and c.valid then c:kill() end
+	require("configuration.closer").close(c)
 end
 
 return M

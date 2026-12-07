@@ -4542,7 +4542,7 @@ local tasklist_buttons = gears.table.join(
 			c:emit_signal("request::activate", "tasklist", { raise = true })
 		end
 	end),
-	awful.button({}, 2, function(c) c:kill() end),
+	awful.button({}, 2, function(c) require("configuration.closer").close(c) end),
 	-- right click: minimise, but only a window that's open (already minimised → nothing)
 	awful.button({}, 3, function(c) if c.valid and not c.minimized then c.minimized = true end end),
 	awful.button({}, 4, function() TW.snd.play("tick", 0.04); awful.client.focus.byidx(1) end),
