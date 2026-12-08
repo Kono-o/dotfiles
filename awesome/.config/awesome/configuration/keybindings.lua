@@ -77,6 +77,8 @@ global_key_bindings = gears.table.join(
     awful.key({ "Control" }, "Print", function() require("configuration.picker").start() end,
         { description = "pick (colour picker)", group = "launcher" }),
 
+    awful.key({ modkey, "Shift" }, "r", function() require("configuration.vido").toggle() end,
+        { description = "vido (record the screen · again: stop)", group = "launcher" }),
     awful.key({ modkey, "Shift" }, "u", function() require("configuration.updt").toggle() end,
         { description = "updt (system updates)", group = "launcher" }),
 

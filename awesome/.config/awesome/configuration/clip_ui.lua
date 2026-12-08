@@ -171,9 +171,12 @@ local function readable(hex) -- a text colour that reads on top of hex
 end
 
 local MASK = "••••••••••••"
+-- streamer mode: every text entry is shown like a secret (and can't be revealed), images hide
+local STM = require("configuration.streamer")
+local function sec(it) return it.secret or (STM.on and it.kind ~= "image" and "streamer mode") or nil end
 local function label(it)
 	if it.kind == "image" then return "image " .. math.floor(it.w or 0) .. "×" .. math.floor(it.h or 0) end
-	if it.secret then it._long = true; return MASK end
+	if sec(it) then it._long = true; return MASK end
 	if not it._label then
 		local cs = chars(compact(it.text))
 		it._long = #cs > NAME_CELLS or it.text:find("\n%s*%S") ~= nil
@@ -242,6 +245,7 @@ local THUMB_H = IMG_H - 4
 local THUMB_W = math.floor(THUMB_H * 1.3)
 local thumbs = { hist = setmetatable({}, { __mode = "k" }), pin = setmetatable({}, { __mode = "k" }) }
 local function thumb(it, key)
+	if STM.on then return nil end
 	local cache = thumbs[key or "hist"]
 	if cache[it] == nil then
 		local img = image(it)
@@ -568,7 +572,7 @@ local function fill_peek(it, key)
 		peek_mark:set_markup(comp.ic("\u{f03e}", col)
 			.. "  " .. fg(C.bright, "<b>" .. esc(label(it)) .. "</b>"))
 		peek_body.visible = false
-		local img = image(it)
+		local img = not STM.on and image(it) or nil
 		local w, h = 0, 0
 		if img then w, h = gears.surface.get_size(img) end
 		if w > 0 and h > 0 then
@@ -585,17 +589,18 @@ local function fill_peek(it, key)
 		local n_chars = utf8.len(it.text) or #it.text
 		local ccol = color_of(it)
 		peek_mark:set_markup(comp.ic(ccol and "\u{f53f}" or "\u{f15c}", ccol or col)
-			.. "  " .. fg(C.bright, "<b>" .. (it.secret and "secret" or ccol and "colour" or "text") .. "</b>"))
+			.. "  " .. fg(C.bright, "<b>" .. (sec(it) and "secret" or ccol and "colour" or "text") .. "</b>"))
 		if ccol then meta[#meta + 1] = fg(ccol, ccol) end
 		meta[#meta + 1] = n_chars .. " chars"
 		if n_lines > 1 then meta[#meta + 1] = n_lines .. " lines" end
 		local cs = chars(text:sub(1, 6000))
 		local shown = table.concat(cs, "", 1, math.min(#cs, 3000))
-		if it.secret and state.reveal ~= it then
-			meta[#meta + 1] = fg(C.yellow, esc(it.secret))
-			local left = it.pinned and nil or math.max(0, 90 - (os.time() - (it.t or 0)))
+		if sec(it) and (state.reveal ~= it or STM.on) then
+			meta[#meta + 1] = fg(C.yellow, esc(sec(it)))
+			local left = it.secret and not it.pinned and math.max(0, 90 - (os.time() - (it.t or 0))) or nil
 			peek_body:set_markup(fg(C.yellow, "\u{f033e} ") .. fg(C.text, string.rep("•", math.min(n_chars, 40)))
-				.. "\n" .. fg(C.muted, "hidden · ") .. fg(C.text, "ctrl+r") .. fg(C.muted, " to reveal")
+				.. "\n" .. fg(C.muted, "hidden · ") .. (STM.on and fg(C.muted, STM.locked and "recording" or "streamer mode")
+					or fg(C.text, "ctrl+r") .. fg(C.muted, " to reveal"))
 				.. (left and (fg(C.muted, " · leaves history in ") .. fg(C.yellow, left .. "s")) or "")
 				.. "\n" .. fg(C.empty, "kept in memory only, never written to disk"))
 		else
@@ -659,7 +664,8 @@ end
 local function matches(it, q)
 	if q == "" then return true end
 	local hay = it._hay
-	if not hay then
+	if STM.on and it.kind ~= "image" then hay = "secret" -- (searching can't probe hidden text)
+	elseif not hay then
 		hay = (it.secret and ("secret " .. it.secret) or it.kind == "text" and it.text
 			or label(it) .. " image " .. (it.src or "")):lower()
 		it._hay = hay
@@ -803,16 +809,16 @@ local function paint_row(r, key, idx, t)
 		end
 	end
 	local hi = lerp(C.bright, p.text, sv)
-	if it.kind ~= "image" and not it.secret then
+	if it.kind ~= "image" and not sec(it) then
 		local room = NAME_CELLS - (it.pinned and 2 or 0) - (len_age(it) - 3)
 		if #cs > room then cs = { table.unpack(cs, 1, room - 1) }; cs[#cs + 1] = "…" end
 	end
-	local name = "<b>" .. lit(cs, it.secret and {} or hits_of(cs), p.text, hi, decode, band, "#ffffff", P.f.shade) .. "</b>"
+	local name = "<b>" .. lit(cs, sec(it) and {} or hits_of(cs), p.text, hi, decode, band, "#ffffff", P.f.shade) .. "</b>"
 	if it.kind ~= "image" then
 		local q = fg(p.sub, '"')
 		name = q .. name .. q
-		if it.secret then
-			name = fg(lerp(C.yellow, p.text, sv), "\u{f033e} ") .. name .. fg(p.sub, " " .. esc(it.secret))
+		if sec(it) then
+			name = fg(lerp(C.yellow, p.text, sv), "\u{f033e} ") .. name .. fg(p.sub, " " .. esc(sec(it)))
 		end
 	end
 	if it.pinned then name = fg(lerp(PINNED, p.text, sv * 0.6), "\u{f0403} ") .. name end -- (pinned: the pin leads)
@@ -1230,7 +1236,7 @@ local function show_toast(it, from_here)
 		T.body:set_markup(fg(C.text, esc(label(it))))
 		local img = image(it)
 		it._toast = it._toast or (img and fitted(img, 72, 44, col)) or nil
-		pic = it._toast
+		pic = not STM.on and it._toast or nil
 	else
 		local cs = chars(compact(it.text))
 		local ccol = color_of(it)
@@ -1243,8 +1249,8 @@ local function show_toast(it, from_here)
 			T.mark:set_markup(comp.ic("\u{f53f}", ccol))
 			T.title:set_markup(fg(C.bright, "<b>Colour copied</b>") .. fg(ccol, "  " .. ccol))
 		end
-		if it.secret then
-			T.body:set_markup(fg(C.yellow, "\u{f033e} ") .. fg(C.text, '"' .. MASK .. '"') .. fg(C.muted, "  " .. esc(it.secret) .. " · hidden"))
+		if sec(it) then
+			T.body:set_markup(fg(C.yellow, "\u{f033e} ") .. fg(C.text, '"' .. MASK .. '"') .. fg(C.muted, "  " .. esc(sec(it)) .. " · hidden"))
 		else
 			local body = table.concat(cs, "", 1, math.min(#cs, 150)) .. (#cs > 150 and "…" or "")
 			T.body:set_markup(fg(C.muted, '"') .. fg(C.text, esc(body)) .. fg(C.muted, '"'))
@@ -1275,7 +1281,7 @@ function M.card(o)
 	if lock and lock.locked then return end
 	local col = o.col or C.accent
 	local edge = lerp(col, C.bg, 0.32)
-	T.mark:set_markup(comp.ic("\u{f0ea}", col))
+	T.mark:set_markup(comp.ic(o.icon or "\u{f0ea}", col))
 	T.app:set_markup(fg(C.text, "<b>" .. esc(o.app or "") .. "</b>"))
 	T.age:set_markup(fg(C.grey, esc(o.right or "now")))
 	T.title:set_markup(fg(C.bright, "<b>" .. o.title .. "</b>"))
@@ -1367,7 +1373,7 @@ function M.open()
 		if ctrl and key == "Delete" then open_menu(); return end
 		if ctrl and key == "r" then
 			local it = selected()
-			state.reveal = (it and it.secret and state.reveal ~= it) and it or nil
+			state.reveal = (it and it.secret and not STM.on and state.reveal ~= it) and it or nil
 			PK.it = nil
 			render(); kick()
 			return

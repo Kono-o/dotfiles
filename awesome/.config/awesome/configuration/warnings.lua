@@ -1,7 +1,7 @@
 -- ── system warnings ───────────────────────────────────────────────────────────
 -- Watches the machine and posts a notification when something needs attention. Warnings
 -- pass the notification toggle's middle setting ("priority only"); critical ones are red.
---   cpu   hot (≥ 85°, critical ≥ 95°) · pegged (≥ 90% for a minute, names the top process)
+--   cpu   hot (≥ 93°, critical ≥ 98°) · pegged (≥ 90% for a minute, names the top process)
 --   gpu   hot (≥ 83°, critical ≥ 92°) · vram nearly full (≥ 90%)
 --   ram   ≥ 80% (critical ≥ 93%, names the biggest process) · swap filling while ram is tight
 --   disk  a mounted drive under 10% / 5 GB free (critical under 2 GB)
@@ -83,7 +83,7 @@ local function check_fast()
 	local tr = TEMP_PATH and tonumber(read(TEMP_PATH) or "")
 	if tr then
 		local temp = tr / 1000
-		local lv = level_of("cputemp", temp, 85, 95, 78)
+		local lv = level_of("cputemp", temp, 93, 98, 88)
 		post("cputemp", lv, lv and string.format("CPU is %s · %.0f°C", lv == "crit" and "overheating" or "running hot", temp)
 			or "CPU temperature is back to normal",
 			lv and (lv == "crit" and "it may throttle or shut down — check the fans and what's running"

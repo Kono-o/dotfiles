@@ -974,7 +974,7 @@ local function render_net(w)
 	local tx = braille(norm(D.txh), cells, 2, C.peach, lerp(C.peach, "#000000", 0.75))
 	local icon = D.ntype == "wifi" and "\u{f05a9}" or D.ntype == "ethernet" and "\u{f0200}" or "\u{f0319}"
 	local lines = {
-		fg(D.ssid and C.peach or KILL, icon .. " ") .. fg(C.text, esc(cut(D.ssid or "offline", 30)))
+		fg(D.ssid and C.peach or KILL, icon .. " ") .. fg(C.text, esc(cut(D.ssid and require("configuration.streamer").mask(D.ssid) or "offline", 30)))
 			.. DOT .. fg(C.muted, D.ntype or "—"), -- (no ip address on the lock screen)
 		rx[1], rx[2], rx[3], tx[1], tx[2],
 		fg(C.green, "↓ " .. lpad(human(D.rx, true), 8)) .. "  " .. fg(C.peach, "↑ " .. lpad(human(D.tx, true), 8))

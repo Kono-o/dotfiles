@@ -364,15 +364,15 @@ end
 local function sudo(argv, pw, cb)
 	local full = { "sudo", "-S", "-p", "" }
 	for _, a in ipairs(argv) do full[#full + 1] = a end
-	local ok, proc = pcall(Gio.Subprocess.new, full, { "STDIN_PIPE", "STDOUT_SILENCE", "STDERR_SILENCE" })
-	if not ok or not proc then cb(-1); return end
-	local stdin = proc:get_stdin_pipe()
+	-- (awesome's own spawn, not Gio.Subprocess: GLib's child watch puts SIGCHLD back to the
+	-- default when it's done with it, and awesome then never hears about any child exiting again)
+	local pid, _, stdin_fd = awesome.spawn(full, false, true, false, false, function(reason, code)
+		cb(reason == "exit" and code or -1)
+	end)
+	if type(pid) ~= "number" or not stdin_fd then cb(-1); return end
+	local stdin = Gio.UnixOutputStream.new(stdin_fd, true)
 	stdin:write_all((pw or "") .. "\n")
 	stdin:close()
-	proc:wait_async(nil, function(p, res)
-		p:wait_finish(res)
-		cb(p:get_if_exited() and p:get_exit_status() or -1)
-	end)
 end
 
 -- the job's arguments for what was asked

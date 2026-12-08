@@ -202,17 +202,21 @@ end
 local function render(n)
 	local w, col = n.w, urgency_col(n.urgency)
 	render_head(n)
-	w.title.visible = n.title ~= nil and n.title ~= ""
-	w.body.visible = n.text ~= nil and n.text ~= ""
-	set_rich(w.title, C.bright, n.title or "", true)
-	set_rich(w.body, C.text, n.text or "", false)
+	-- streamer mode: the app's name stays, what it says doesn't
+	local hide = require("configuration.streamer").on
+	local title, body = n.title or "", n.text or ""
+	if hide and (title ~= "" or body ~= "") then title, body = "new notification", "hidden · streamer mode" end
+	w.title.visible = title ~= ""
+	w.body.visible = body ~= ""
+	set_rich(w.title, C.bright, title, true)
+	set_rich(w.body, hide and C.muted or C.text, body, false)
 	w.progress.visible = n.value ~= nil
 	if n.value then
 		local value = math.max(0, math.min(100, n.value))
 		w.progress:set_markup(H.bar(value, col, 12) .. " " .. fg(col, math.floor(value + 0.5) .. "%"))
 	end
-	w.icon.image = n.surface
-	w.icon_box.visible = n.surface ~= nil
+	w.icon.image = not hide and n.surface or nil -- (an avatar / a picture says plenty too)
+	w.icon_box.visible = n.surface ~= nil and not hide
 	w.content.spacing = n.surface and ICON_GAP or 0
 	w.copy.width = WIDTH - PAD_X * 2 - (n.surface and ICON + ICON_GAP or 0)
 	render_actions(w.actions, n.actions, col, w.copy.width, n.screen)
@@ -504,6 +508,7 @@ local function hist_row(entry)
 	state.forced_width = HIST_INDENT
 	local summary = one_line(entry.title)
 	local message = one_line(entry.text)
+	if require("configuration.streamer").on then summary, message = "hidden", "" end
 	if summary == "" then summary, message = message, "" end
 	if summary == "" then summary = app_name(entry) end
 	local function set_title(i)
@@ -783,4 +788,11 @@ naughty.is_suspended = function() return N.dnd end
 for s in screen do if s.mywibox then s.mywibox:connect_signal("property::visible", function() arrange(s) end) end end
 
 naughty.notifications_ui = N
+-- streamer mode flips: redo what's on screen and the history rows
+awesome.connect_signal("streamer::changed", function()
+	for _, n in ipairs(N.list) do if n.w and not n.closing then pcall(render, n) end end
+	for _, e in ipairs(N.history) do e.view = nil end
+	if hist_shown then hist_render() end
+end)
+
 return N

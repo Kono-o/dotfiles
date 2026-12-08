@@ -172,6 +172,7 @@ local function now() return GLib.get_monotonic_time() / 1e6 end
 -- after every animation has advanced (paired tweens → one redraw, not two).
 local TW = {} -- (declared here so the shared clock can hang defer_draw on it)
 TW.snd = require("configuration.sound") -- UI sounds (a field, not a local: this chunk is at the local limit)
+TW.stm = require("configuration.streamer") -- streamer mode: masks addresses / names / places
 local animate
 do
 local CLOCKS = {}
@@ -1092,7 +1093,7 @@ do
 		-- house title: icon · bold title · muted context (like System / Volume / Now playing)
 		do -- [▓] today ── kolkata, in the lock screen's header style
 			local edge = lerp_hex(C.accent, "#000000", 0.4)
-			local right = " " .. fg(C.muted, os.date("%A"):lower()) .. fg(C.empty, " · ") .. fg(C.muted, esc(WX_CITY:lower()))
+			local right = " " .. fg(C.muted, os.date("%A"):lower()) .. fg(C.empty, " · ") .. fg(C.muted, esc(TW.stm.on and "somewhere" or WX_CITY:lower()))
 			title_tb:set_markup(sec({ { m = ic("\u{f017}", C.accent) .. "  " .. fg(C.bright, "<b>today</b>") .. " " },
 				{ upto = W - visible_len(right) }, { m = right } }))
 		end
@@ -2346,7 +2347,7 @@ TW.net_draw() -- placeholder right away
 		local wired = _net.wired and _net.online
 		local icon, icol, name, right
 		if st == "connected" then
-			icon, icol, name = IC.wifi, C.accent, fg(C.bright, "<b>" .. esc(_net.ssid) .. "</b>")
+			icon, icol, name = IC.wifi, C.accent, fg(C.bright, "<b>" .. esc(TW.stm.mask(_net.ssid)) .. "</b>")
 			right = sigbars(_net.signal) .. " " .. fg(sigcol(_net.signal), dimz(string.format("%03d%%", _net.signal)))
 		elseif st == "connecting" then icon, icol, name, right = IC.wifi, C.yellow, fg(C.yellow, "<b>connecting</b>"), fg(C.yellow, SPIN[phase % #SPIN + 1])
 		elseif wired then icon, icol, name, right = IC_ETH, C.green, fg(C.bright, "<b>ethernet</b>"), fg(C.green, "online")
@@ -2611,7 +2612,7 @@ TW.net_draw() -- placeholder right away
 		r:buttons(awful.button({}, 1, function()
 			local net = r._net
 			if not net then return end
-			if net.active then set_status("already on " .. net.ssid, C.muted, 3); refresh(); return end
+			if net.active then set_status("already on " .. TW.stm.mask(net.ssid), C.muted, 3); refresh(); return end
 			if net.secure and not known[net.ssid] then ask.start(net) else stop_ask(); connect(net) end
 		end))
 		rows[i] = r
@@ -2644,7 +2645,7 @@ TW.net_draw() -- placeholder right away
 				r._tb:set_markup("  " .. sigbars(0, true) .. " " .. shimmer(NAME_W - (i * 3 % 7), i * 2) .. "  " .. shimmer(4, i * 2 + 4))
 			elseif n and i <= reveal then
 				r._net = n; r.visible = true
-				local name = n.ssid
+				local name = TW.stm.mask(n.ssid, NAME_W - 4)
 				if #chars(name) > NAME_W then local t = chars(name); name = table.concat(t, "", 1, NAME_W - 1) .. "…" end
 				local mark = n.active and fg(C.accent, "▸ ") or (known[n.ssid] and fg(C.muted, "· ") or "  ")
 				local namecol = n.active and C.bright or (known[n.ssid] and C.text or C.muted)
@@ -2676,7 +2677,7 @@ TW.net_draw() -- placeholder right away
 		if #sc > maxw then shown = "…" .. table.concat(sc, "", #sc - maxw + 2) end
 		local blink = (phase % 16) < 10
 		local cursor = blink and ("<span background='" .. C.accent .. "'> </span>") or " "
-		pw_tb:set_markup(fg(C.muted, "join ") .. fg(C.bright, "<b>" .. esc(ask.ssid) .. "</b>") .. "\n\n"
+		pw_tb:set_markup(fg(C.muted, "join ") .. fg(C.bright, "<b>" .. esc(TW.stm.mask(ask.ssid)) .. "</b>") .. "\n\n"
 			.. fg(C.muted, "password") .. "\n"
 			.. fg(C.accent, "▸ ") .. fg(C.text, esc(shown)) .. cursor .. "\n"
 			.. fg(lerp_hex(C.accent, "#000000", 0.6), string.rep("─", CW - 2)) .. "\n\n"
@@ -2692,14 +2693,14 @@ TW.net_draw() -- placeholder right away
 		if was_open and pop.visible then pop:emit_signal("mouse::leave") end
 	end
 	connect = function(n, pw)
-		set_status("connecting to " .. n.ssid, C.yellow, nil, true)
+		set_status("connecting to " .. TW.stm.mask(n.ssid), C.yellow, nil, true)
 		local args
 		if pw then args = { "nmcli", "device", "wifi", "connect", n.ssid, "password", pw }
 		elseif known[n.ssid] then args = { "nmcli", "connection", "up", "id", known[n.ssid] }
 		else args = { "nmcli", "device", "wifi", "connect", n.ssid } end
 		if _net.dev ~= "" and not known[n.ssid] then args[#args + 1] = "ifname"; args[#args + 1] = _net.dev end
 		pop._dragging = true -- keep the card open until we know how it went
-		nm(args, "connected to " .. n.ssid, "couldn't connect", function(ok, out)
+		nm(args, "connected to " .. TW.stm.mask(n.ssid), "couldn't connect", function(ok, out)
 			pop._dragging = false
 			if pop.visible then pop:emit_signal("mouse::leave") end
 			if not ok and n.secure and (out:match("[Ss]ecrets") or out:match("password") or out:match("802%-1X")) then
@@ -2816,11 +2817,11 @@ TW.net_draw() -- placeholder right away
 		local function v(x, n, secret, mask)
 			if not detail.loaded then return shimmer(n, n) end
 			if not x or x == "" then return fg(C.faint, "—") end
-			if secret and not show_ip then return fg(C.faint, mask) end
+			if secret and (TW.stm.on or not show_ip) then return fg(C.faint, mask) end
 			return fg(C.text, esc(x))
 		end
 		local L = {
-			tip_row("ip", _net.ip == "" and fg(C.faint, "—") or (show_ip and fg(C.text, esc(_net.ip)) or fg(C.faint, "•••.•••.•••.•••"))),
+			tip_row("ip", _net.ip == "" and fg(C.faint, "—") or (show_ip and not TW.stm.on and fg(C.text, esc(_net.ip)) or fg(C.faint, "•••.•••.•••.•••"))),
 			tip_row("gateway", v(detail.gateway, 13, true, "•••.•••.•••.•••")),
 			tip_row("dns", v(detail.dns, 11)),
 			tip_row("mac", v(detail.mac, 17, true, "••:••:••:••:••:••")),
@@ -2831,7 +2832,10 @@ TW.net_draw() -- placeholder right away
 		}
 		dt_tb:set_markup(table.concat(L, "\n"))
 	end
-	dt_tb:buttons(awful.button({}, 1, function() show_ip = not show_ip; refresh() end))
+	dt_tb:buttons(awful.button({}, 1, function()
+		if TW.stm.on then set_status(TW.stm.locked and "hidden while recording" or "streamer mode is on", C.red, 2); refresh(); return end
+		show_ip = not show_ip; refresh()
+	end))
 
 	-- ── footer: status messages, or a hint for the page ──
 	local function render_footer()
@@ -2840,7 +2844,7 @@ TW.net_draw() -- placeholder right away
 			footer:set_markup((status.spin and fg(status.col, SPIN[phase % #SPIN + 1] .. " ") or "") .. fg(status.col, esc(status.text)))
 		elseif tab == "networks" and ask.ssid then footer:set_markup(fg(C.faint, "esc or ← back to cancel"))
 		elseif tab == "networks" then footer:set_markup(fg(C.faint, "click to join · ") .. fg(C.muted, "· ") .. fg(C.faint, "saved"))
-		elseif tab == "details" then footer:set_markup(fg(C.faint, show_ip and "click to hide addresses" or "click to show addresses"))
+		elseif tab == "details" then footer:set_markup(fg(C.faint, TW.stm.on and "addresses hidden · streamer mode" or show_ip and "click to hide addresses" or "click to show addresses"))
 		else
 			local pd, pu = graph.peaks()
 			footer:set_markup(fg(C.faint, "60 s · peak ") .. fg(C.green, "↓" .. speed_plain(pd)) .. "  " .. fg(lerp_hex(C.yellow, "#000000", 0.15), "↑" .. speed_plain(pu)))
@@ -3610,7 +3614,7 @@ end
 local NP_WIDTH = 24   -- characters of artist/title shown (exactly fits "nothing is playing rn...")
 local NP_BAR = 5      -- progress bar cells
 local MI = {
-	prev = "\u{f048}", play = "\u{f04b}", pause = "\u{f04c}", next = "\u{f051}",
+	prev = "\u{f048}", play = "\u{f040a}", pause = "\u{f04c}", next = "\u{f051}",
 	note = "\u{f001}", spotify = "\u{f1bc}", firefox = "\u{f269}", chrome = "\u{f268}",
 }
 local function player_style(name)
@@ -3633,7 +3637,52 @@ local _np = {
 
 local _seeking = false -- true while dragging the card's progress bar
 local _np_player = textbox()
-local _np_prev, _np_toggle, _np_next = textbox(), textbox(), textbox()
+-- the transport controls are drawn, not font glyphs: the icon fonts' play / pause / skip come
+-- from different sets (different sizes, baselines, and the play one overflows its box), so these
+-- share one height and one centre line, pixel-snapped
+function TW.np_icon(kind)
+	local w = wibox.widget.base.make_widget()
+	w._kind, w._col = kind, C.faint
+	local main = kind == "play" -- (the toggle: play / pause)
+	function w:fit(_, _, h) return main and 13 or 11, h end
+	function w:set(k, col)
+		if self._kind == k and self._col == col then return end
+		self._kind, self._col = k, col
+		self:emit_signal("widget::redraw_needed")
+	end
+	-- a triangle with softly rounded corners: the path, filled and stroked with a round join
+	local function tri(cr, x, y, tw, th, dir)
+		local x1 = dir > 0 and x or x + tw
+		cr:move_to(x1, y); cr:line_to(x1 + dir * tw, y + th / 2); cr:line_to(x1, y + th); cr:close_path()
+	end
+	function w:draw(_, cr, width, height)
+		local k, col = self._kind, self._col
+		cr:set_source(gears.color(main and lerp_hex(col, C.bright, 0.35) or col))
+		cr:set_line_join("ROUND")
+		cr:set_line_width(1.6)
+		local cy = math.floor(height / 2) + 0.5
+		if k == "play" then -- 10 tall, 9 wide (incl. the rounding), optically nudged right
+			tri(cr, math.floor((width - 8) / 2) + 1.3, cy - 4.5, 7.2, 9, 1)
+			cr:fill_preserve(); cr:stroke()
+		elseif k == "pause" then -- two rounded bars, the play's height
+			local x = math.floor((width - 8) / 2)
+			for _, bx in ipairs({ x, x + 5 }) do
+				cr:save(); cr:translate(bx, cy - 5); gears.shape.rounded_rect(cr, 3, 10, 1); cr:fill(); cr:restore()
+			end
+		else -- prev / next: a smaller triangle against a bar, 8 tall
+			local x = math.floor((width - 8) / 2)
+			if k == "prev" then
+				cr:rectangle(x, cy - 4, 2, 8); cr:fill()
+				tri(cr, x + 2.8, cy - 3.3, 4.4, 6.6, -1); cr:fill_preserve(); cr:stroke()
+			else
+				tri(cr, x + 0.8, cy - 3.3, 4.4, 6.6, 1); cr:fill_preserve(); cr:stroke()
+				cr:rectangle(x + 6, cy - 4, 2, 8); cr:fill()
+			end
+		end
+	end
+	return w
+end
+local _np_prev, _np_toggle, _np_next = TW.np_icon("prev"), TW.np_icon("play"), TW.np_icon("next")
 local _np_text = textbox()
 local _np_prog = textbox()
 -- fixed width in pixels for NP_WIDTH characters of the bar font
@@ -3687,6 +3736,8 @@ local nowplaying = wibox.widget({
 	spacing = 6,
 	layout = wibox.layout.fixed.horizontal,
 })
+-- (for vido's REC badge: it borrows width from the scroller, so nothing else on the bar moves)
+TW.np_layout, TW.np_scroller, TW.np_base_w = nowplaying, _np_scroller, _np_scroller.forced_width
 
 -- coloured characters: artist in pink, title bright, separator muted
 local function np_build_cells()
@@ -3856,9 +3907,9 @@ _np.idle_timer = gears.timer({ timeout = 0.25, callback = np_render_idle })
 local function np_render_all()
 	if _np.status == "" then
 		_np_player:set_markup(ic(MI.note, C.muted))
-		_np_prev:set_markup(ic(MI.prev, C.faint))
-		_np_toggle:set_markup(ic(MI.play, C.faint))
-		_np_next:set_markup(ic(MI.next, C.faint))
+		_np_prev:set("prev", C.faint)
+		_np_toggle:set("play", C.faint)
+		_np_next:set("next", C.faint)
 		-- no effects on the idle text: drop any decode/ripple in flight
 		_np.fx.t_decode, _np.fx.t_ripple, _np.fx.glitch = nil, nil, nil
 		if _np.fx.clock.started then _np.fx.clock:stop() end
@@ -3874,10 +3925,10 @@ local function np_render_all()
 	local playing = _np.status == "Playing"
 	local pglyph, pcol = player_style(_np.player)
 	_np_player:set_markup(ic(pglyph, playing and pcol or lerp_hex(pcol, "#000000", 0.4)))
-	_np_prev:set_markup(ic(MI.prev, C.muted))
-	_np_toggle:set_markup(ic(playing and MI.pause or MI.play, C.grey))
+	_np_prev:set("prev", C.muted)
+	_np_toggle:set(playing and "pause" or "play", C.grey)
 	if playing and not _np.fx.clock.started then _np.fx.clock:start() end -- strobe + glitches
-	_np_next:set_markup(ic(MI.next, C.muted))
+	_np_next:set("next", C.muted)
 	np_build_cells()
 	np_render_text()
 	np_render_progress()
@@ -4711,13 +4762,16 @@ local systray = (function() -- own function scope, so its locals don't count tow
 	local function notif_mod() return package.loaded["configuration.notifications"] end
 	-- tools under the tray icons: runr · clip · snap · pick (the wifi panel's tile style)
 	local CU = require("configuration.color_util")
-	local function tool_tile(icon, col, label, run)
+	-- (label may be a function returning label, colour, icon: for tiles that show a state)
+	local function tool_tile(icon, col, label, run, keep_open)
 		local tb = wibox.widget({ font = FONT, align = "center", valign = "center", widget = wibox.widget.textbox })
 		local w = wibox.widget({ { tb, top = 2, bottom = 2, widget = wibox.container.margin }, widget = wibox.container.background })
 		local level, anim, cur = 0, { _fps = 60 }, col
 		local SH = { "░", "▒", "▓" }
 		local function paint(p)
 			level = p
+			local label, col, icon = label, col, icon
+			if type(label) == "function" then label, col, icon = label() end
 			local rich, hot = CU.rich(col), CU.hot(col)
 			cur = lerp_hex(rich, hot, p)
 			w.bg = lerp_hex(C.bg, cur, CU.FILL_REST + (CU.FILL_HOVER - CU.FILL_REST) * p)
@@ -4746,13 +4800,23 @@ local systray = (function() -- own function scope, so its locals don't count tow
 		-- close the tray first, so the tool freezes a clean screen
 		w:buttons(awful.button({}, 1, function()
 			TW.snd.play("click")
+			if keep_open then run(); paint(level); return end
 			if pop.visible then pop._close() end
 			gears.timer.start_new(0.18, function() run(); return false end)
 		end))
 		paint(0)
+		w._paint = function() paint(level) end
 		return w
 	end
-	-- 2 × 3: runr · clip / snap · pick / updt · v-do, each row splitting the width evenly
+	-- streamer mode: hides addresses, network names, the city, clipboard and notification text;
+	-- forced on (and locked) while vido records
+	TW.streamer_tile = tool_tile("\u{f05f9}", C.muted, function()
+		if TW.stm.locked then return "streamer · locked while recording", C.red, "\u{f033e}" end
+		if TW.stm.on then return "streamer · on", C.lavender, "\u{f05f9}" end
+		return "streamer · off", C.muted, "\u{f05f9}"
+	end, function() TW.stm.toggle() end, true)
+	awesome.connect_signal("streamer::changed", function() TW.streamer_tile._paint() end)
+	-- 2 × 3: runr · clip / snap · pick / updt · vido, each row splitting the width evenly
 	local tools_row = wibox.widget({
 		{
 			tool_tile("\u{f135}", C.cyan, "runr", function() require("configuration.launcher").open() end),
@@ -4766,9 +4830,10 @@ local systray = (function() -- own function scope, so its locals don't count tow
 		},
 		{
 			tool_tile("\u{f01da}", C.green, "updt", function() require("configuration.updt").open() end),
-			tool_tile("\u{f03d}", C.red, "v-do", function() require("configuration.vdo").start() end),
+			tool_tile("\u{f03d}", C.red, "vido", function() require("configuration.vido").toggle() end),
 			spacing = 6, layout = wibox.layout.flex.horizontal,
 		},
+		TW.streamer_tile,
 		spacing = 5, layout = wibox.layout.fixed.vertical,
 	})
 	pop = new_popup(wibox.widget({

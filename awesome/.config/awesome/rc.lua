@@ -38,6 +38,7 @@ require("configuration.clip_ui") -- (clipboard window + the "copied" toast)
 require("configuration.warnings") -- (hot cpu / gpu, full ram / vram / disks, lost network …)
 require("configuration.shot") -- (Print: screenshots)
 require("configuration.updt") -- (system updates: checks in the background)
+require("configuration.vido") -- (screen recorder: picks a running recording back up after a restart)
 
 -- Apply Global Key and Mouse Bindings
 root.keys(keys.global_key_bindings)
