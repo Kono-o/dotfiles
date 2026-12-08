@@ -33,6 +33,11 @@ require("configuration.notifications")
 -- App launcher (Mod4+r): loaded now so it can prepare apps + icons in the background
 require("configuration.launcher")
 require("configuration.scratch")
+require("configuration.lock") -- (re-locks at once if awesome restarted while locked)
+require("configuration.clip_ui") -- (clipboard window + the "copied" toast)
+require("configuration.warnings") -- (hot cpu / gpu, full ram / vram / disks, lost network …)
+require("configuration.shot") -- (Print: screenshots)
+require("configuration.updt") -- (system updates: checks in the background)
 
 -- Apply Global Key and Mouse Bindings
 root.keys(keys.global_key_bindings)

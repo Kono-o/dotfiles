@@ -17,7 +17,7 @@ local base = wibox.widget.base
 
 local M = {}
 
-function M.row(box)
+function M.row(box, preview)
 	local S = { dx = 0, p = 0, anim = { _fps = 60 } }
 	-- the row, drawn shifted by dx (it may stick out; the window clips it)
 	local slider = base.make_widget(box)
@@ -35,13 +35,20 @@ function M.row(box)
 	function S.set(dx, p, armed)
 		S.dx, S.p = dx, p
 		if p <= 0.001 then
+			S.preview = nil
 			under.bg = nil
 			hint:set_markup("")
 			box.opacity = 1
 		else
-			under.bg = comp.helpers.lerp_hex(C.bg, CU.KILL, 0.08 + 0.22 * p)
-			local col = armed and CU.KILL or comp.helpers.lerp_hex(C.muted, CU.KILL, p)
-			local text = armed and "<b>✕ release to close</b>" or "✕ close"
+			local action_color, action, ready
+			if preview then
+				S.preview = S.preview or { preview() }
+				action_color, action, ready = table.unpack(S.preview)
+			end
+			action_color = action_color or CU.KILL
+			under.bg = comp.helpers.lerp_hex(C.bg, action_color, 0.08 + 0.22 * p)
+			local col = armed and action_color or comp.helpers.lerp_hex(C.muted, action_color, p)
+			local text = armed and ("<b>" .. (ready or "✕ release to close") .. "</b>") or (action or "✕ close")
 			hint.align = dx > 0 and "left" or "right"
 			hint:set_markup(fg(col, text))
 			box.opacity = 1 - 0.35 * p
@@ -91,6 +98,9 @@ function M.row(box)
 				if not m.buttons[1] then
 					if opts.pop then opts.pop._dragging = false end
 					if not moved then opts.click()
+					elseif armed and opts.release then
+						opts.release()
+						S.spring()
 					elseif armed then
 						snd.play("kill")
 						S.fly(dx > 0 and 1 or -1, W, function() opts.commit(dx > 0 and 1 or -1) end)

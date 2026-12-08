@@ -64,10 +64,18 @@ end
 local STEPS = {
 	rest  = { fill = { 0.17, 0.035 }, shade = { 0.30, 0.06 }, edge = { 0.40, 0.08 }, text = { 0.58, 0.10 }, sub = { 0.50, 0.06 } },
 	hover = { fill = { 0.32, 0.09 }, shade = { 0.58, 0.14 }, edge = { 0.78, 0.15 }, text = { 0.92, 0.06 }, sub = { 0.82, 0.05 } },
-	focus = { fill = { 0.76, 0.17 }, shade = { 0.52, 0.15 }, edge = { 0.20, 0.06 }, text = { 0.20, 0.06 }, sub = { 0.28, 0.07 } },
+	-- (focused: the brackets and shade cells stay in the fill's family, a few steps deeper, not near-black)
+	focus = { fill = { 0.76, 0.17 }, shade = { 0.64, 0.19 }, edge = { 0.40, 0.13 }, text = { 0.20, 0.06 }, sub = { 0.28, 0.07 } },
 	mini  = { fill = { 0.00, 0 },    shade = { 0.24, 0 },    edge = { 0.27, 0 },    text = { 0.40, 0 },    sub = { 0.34, 0 } },
 }
 M.STEPS = STEPS
+-- white / grey apps (ChatGPT, Zen …): no hue, so a lighter ramp, reading white instead of grey
+local NEUTRAL = {
+	rest  = { fill = { 0.18, 0 }, shade = { 0.34, 0 }, edge = { 0.48, 0 }, text = { 0.80, 0 }, sub = { 0.66, 0 } },
+	hover = { fill = { 0.34, 0 }, shade = { 0.64, 0 }, edge = { 0.88, 0 }, text = { 0.98, 0 }, sub = { 0.88, 0 } },
+	focus = { fill = { 0.95, 0 }, shade = { 0.80, 0 }, edge = { 0.46, 0 }, text = { 0.16, 0 }, sub = { 0.26, 0 } },
+	mini  = STEPS.mini,
+}
 
 local cache = {}
 -- palette(app colour) → { rest = {fill, shade, edge, text, sub}, hover = {…}, focus = {…}, mini = {…} }
@@ -76,7 +84,7 @@ function M.palette(hex)
 	local _, C0, h = hex_to_oklch(hex)
 	local neutral = C0 < 0.03 -- white / grey apps keep no hue
 	local p = {}
-	for state, parts in pairs(STEPS) do
+	for state, parts in pairs(neutral and NEUTRAL or STEPS) do
 		p[state] = {}
 		for part, lc in pairs(parts) do
 			local L, C = lc[1], neutral and 0 or lc[2]

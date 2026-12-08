@@ -1,7 +1,7 @@
 -- ── power: lock / sleep / log out / restart / shut down ───────────────────
 -- power.ask("poweroff") opens a centred confirm window that counts down and then acts:
 --   ⏎ or [now] acts immediately · esc or [cancel] (or the notification's cancel) stops it.
--- Lock acts at once. Every step also posts a notification.
+-- Lock counts down 3 s. Every step also posts a notification.
 -- Set power.dry_run = true to log instead of acting (used for testing).
 local awful = require("awful")
 local gears = require("gears")
@@ -15,8 +15,9 @@ local hover_fx = comp.hover_fx
 local M = { dry_run = false, log = {} }
 
 M.actions = {
-	lock     = { label = "lock",      verb = "locking",       icon = "\u{f033e}", col = C.accent,   secs = 0,
-		cmd = { "dm-tool", "lock" } },
+	lock     = { label = "lock",      verb = "locking",       icon = "\u{f033e}", col = C.accent,   secs = 3,
+		-- (a beat after the dialog closes, so the lock screen's snapshot of the desktop doesn't catch it)
+		fn = function() gears.timer.start_new(0.08, function() require("configuration.lock").lock(); return false end) end },
 	suspend  = { label = "sleep",     verb = "going to sleep", icon = "\u{f04b2}", col = C.lavender, secs = 5,
 		cmd = { "systemctl", "suspend" } },
 	logout   = { label = "log out",   verb = "logging out",    icon = "\u{f0343}", col = C.yellow,   secs = 10,
@@ -142,12 +143,14 @@ local function outcome(a, mode, from_frac, hold, after)
 		["restart"]   = "closing apps, then restarting",
 		["sleep"]     = "going to sleep · everything stays open",
 		["log out"]   = "closing apps and ending the session",
+		["lock"]      = "gengar takes the screen · apps keep running",
 	}
 	local NOTE_KEPT = {
 		["shut down"] = "the computer stays on",
 		["restart"]   = "no restart",
 		["sleep"]     = "staying awake",
 		["log out"]   = "you're still logged in",
+		["lock"]      = "still unlocked",
 	}
 	if go then
 		W.note:set_markup(fg(hexmix(col, C.faint, 0.5), NOTE_GO[a.label] or "now"))
@@ -247,6 +250,7 @@ local function render()
 	W.bar:set_markup(fg(br, "<b>[</b>") .. fg(bcol, string.rep("█", full)) .. fg(hexmix(bcol, "#000000", 0.25), tip)
 		.. fg("#262c38", string.rep("·", cells - full - #tip / 3)) .. fg(br, "<b>]</b>"))
 	W.note:set_markup(fg(C.faint, state.key == "suspend" and "everything stays open while asleep"
+		or state.key == "lock" and "apps keep running behind the lock screen"
 		or "unsaved work in open apps may be lost"))
 	W.now._tb:set_markup(fg(br, "<b>[</b> ") .. fg(a.col, "⏎ " .. a.label .. " now") .. fg(br, " <b>]</b>"))
 	W.cancel._tb:set_markup(fg(C.empty, "<b>[</b> ") .. fg(C.text, "Esc cancel") .. fg(C.empty, " <b>]</b>"))

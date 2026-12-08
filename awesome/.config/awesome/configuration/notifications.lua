@@ -28,7 +28,18 @@ local HIST_PAD, HIST_INDENT = 8, math.ceil(probe_width / 5)
 
 -- dnd = notifications muted: nothing pops up (it all goes straight to history), remembered
 local DND_FILE = gears.filesystem.get_cache_dir() .. "notifications_muted"
-local N = { list = {}, history = {}, dnd = gears.filesystem.file_readable(DND_FILE), listeners = {} }
+-- notification mode: "all" (everything shows), "priority" (only critical ones and system
+-- warnings), "off" (nothing but the power dialog's own); kept in DND_FILE ("" = off, legacy)
+local function read_mode()
+	local f = io.open(DND_FILE)
+	if not f then return "all" end
+	local m = (f:read("*l") or ""):match("%a+")
+	f:close()
+	return m == "priority" and "priority" or "off"
+end
+local N = { list = {}, history = {}, mode = read_mode(), listeners = {} }
+N.dnd = N.mode ~= "all"
+N.LEVEL = { all = 0, priority = 0.5, off = 1 } -- (the toggle's knob position)
 local counter = 0
 local hist_shown, hist_render
 
@@ -86,9 +97,11 @@ local function bracket(text, color)
 	return fg(edge, "[") .. fg(color, esc(text)) .. fg(edge, "]")
 end
 
-local function marker(n, hot)
-	local mark = n.urgency == 2 and "!" or n.urgency == 0 and "·" or (hot and "▓" or "▒")
-	return bracket(mark, urgency_col(n.urgency))
+local function marker(n, hot) -- an icon by urgency: alert / bell (brighter when hot) / quiet bell
+	local col = urgency_col(n.urgency)
+	local g = n.urgency == 2 and "\u{f071}" or n.urgency == 0 and "\u{f1f6}" or "\u{f0f3}"
+	if hot == false then col = H.lerp_hex(col, C.bg, 0.25) end
+	return comp.ic(g, col) .. " "
 end
 
 local function button(text, color, callback)
@@ -424,7 +437,10 @@ function N.notify(args)
 
 	if fresh then
 		-- muted: straight to history (the power dialog is its own window, unaffected)
-		if N.dnd and not args.ignore_suspend then
+		local let_through = args.ignore_suspend
+			or (N.mode == "all" and not N.locked)
+			or (N.mode == "priority" and not N.locked and (urgency == 2 or args.warning))
+		if not let_through then -- (muted, or the screen is locked)
 			n.gone = true
 			-- tell the app it's closed once naughty's D-Bus handler has its id (next tick)
 			local cb = n.destroy_cb
@@ -725,12 +741,19 @@ function N.dismiss_all()
 	for _, n in ipairs(all) do n.die(reasons.dismissedByUser) end
 	N.bulk = false
 end
-function N.set_dnd(on)
-	N.dnd = on
-	if on then local f = io.open(DND_FILE, "w"); if f then f:close() end else os.remove(DND_FILE) end
-	snd.play(on and "toggle_off" or "toggle_on")
-	for _, f in ipairs(N.listeners) do f(on) end
+function N.set_mode(mode)
+	N.mode = mode
+	N.dnd = mode ~= "all"
+	if mode == "all" then os.remove(DND_FILE)
+	else local f = io.open(DND_FILE, "w"); if f then f:write(mode, "\n"); f:close() end end
+	snd.play(mode == "all" and "toggle_on" or "toggle_off")
+	for _, f in ipairs(N.listeners) do f(N.LEVEL[mode]) end
 end
+-- all → priority → off → all
+function N.cycle()
+	N.set_mode(N.mode == "all" and "priority" or N.mode == "priority" and "off" or "all")
+end
+function N.set_dnd(on) N.set_mode(on and "off" or "all") end
 
 -- ── take over naughty's API ──
 naughty.notify = N.notify

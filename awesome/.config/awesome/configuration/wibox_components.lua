@@ -113,9 +113,9 @@ end
 -- `warn` swaps the middle cell for a warning sign (used for volume > 100%).
 -- `sweep`: index of one filled cell drawn a touch dimmer; moving it left → right over a few
 -- frames gives the CPU/GPU bars a faint scan-line shimmer
--- the cell where the fill ends is a transitional eighth-block (▏▎▍▌▋▊▉), so small values
--- still show (5% cpu on a 6-cell bar is a ▎, not an empty bar) and the edge moves smoothly
-local EIGHTHS = { "▏", "▎", "▍", "▌", "▋", "▊", "▉" }
+-- the cell where the fill ends fades (░▒▓, like the mic meter), so small values still show
+
+local EIGHTHS = { "░", "▒", "▒", "▒", "▒", "▓", "▓" } -- (the edge cell fades ░▒▓, like the mic meter; no ▏▎▍ slivers)
 local function bar(pct, col, cells, warn, sweep)
 	cells = cells or BAR_CELLS
 	pct = math.max(0, math.min(100, tonumber(pct) or 0))
@@ -786,7 +786,7 @@ do
 	local CU = require("configuration.color_util")
 	local W = 54                   -- card width in cells
 	local LEFT_W, ART_W = 25, 13   -- clock block, weather art
-	local CAL_W = 20
+	local CAL_W = 24 -- wk + 7 days of 3 cells + the closing gap
 	local RULE = "#3a4252"
 	local probe = wibox.widget({ font = FONT, text = string.rep("x", 20), widget = wibox.widget.textbox })
 	local CHW = probe:get_preferred_size(screen.primary) / 20
@@ -825,54 +825,102 @@ do
 		storm = C.yellow, snow = C.bright, fog = C.muted }
 	local ICON_FONT_BIG = "JetBrainsMono Nerd Font 30"
 
-	-- ── calendar: reveal wipe + pulsing today ──
+	-- ── section headers:  title ──────┬──  title ─── (an icon, then the title) ──
+	local TAG_ICON = { outside = "\u{f0c2}", ["next hours"] = "\u{f017}", ["next days"] = "\u{f274}" }
+	local function tag(title, col, extra, icon)
+		return ic(icon or TAG_ICON[title] or "\u{f111}", col) .. "  " .. fg(C.bright, "<b>" .. title .. "</b>") .. (extra or "") .. " "
+	end
+	-- parts: { m = markup } adds text · { upto = col, j = "┬" } fills ─ up to a column, then a joint
+	local function sec(parts)
+		local out, x = {}, 0
+		for _, q in ipairs(parts) do
+			if q.m then out[#out + 1] = q.m; x = x + visible_len(q.m) end
+			if q.upto then
+				local n = math.max(0, q.upto - x)
+				out[#out + 1] = fg(RULE, string.rep("─", n)); x = x + n
+			end
+			if q.j then out[#out + 1] = fg(RULE, q.j); x = x + 1 end
+		end
+		return table.concat(out)
+	end
+
+	-- ── calendar: week numbers, the neighbouring months' days, this week lit, today [bracketed] ──
 	local cal_t0 = 0 -- reveal start
-	local function cal_lines(offset)
+	local function month_of(offset)
 		local now_t = os.date("*t")
 		local y, m = now_t.year, now_t.month + offset
 		while m > 12 do m = m - 12; y = y + 1 end
 		while m < 1 do m = m + 12; y = y - 1 end
+		return y, m
+	end
+	local function cal_title(offset)
+		local y, m = month_of(offset)
+		local title = os.date("%B %Y", os.time({ year = y, month = m, day = 1, hour = 12 })):lower()
+		local shown = math.min(#title, math.floor((t() - cal_t0) / 0.02)) -- types itself in
+		local col = offset == 0 and C.accent or C.lavender
+		return tag(title:sub(1, shown) .. fg(C.faint, string.rep("░", #title - shown)), col,
+			fg(C.muted, "  ‹ ›"), "\u{f073}")
+	end
+	local function cal_lines(offset)
+		local now_t = os.date("*t")
+		local y, m = month_of(offset)
 		local first = os.time({ year = y, month = m, day = 1, hour = 12 })
 		local days = os.date("*t", os.time({ year = y, month = m + 1, day = 0, hour = 12 })).day
+		local prev_days = os.date("*t", os.time({ year = y, month = m, day = 0, hour = 12 })).day
 		local lead = (os.date("*t", first).wday + 5) % 7 -- Monday first
 		local el = t() - cal_t0
-		local lines = {}
-		-- title types itself in
-		local title = os.date("%B %Y", first):lower()
-		local shown = math.min(#title, math.floor(el / 0.02))
-		local tcol = offset == 0 and C.accent or C.lavender
-		local head = fg(C.muted, "‹ ") .. "<b>" .. fg(tcol, title:sub(1, shown)) .. "</b>" .. fg(C.faint, string.rep("░", #title - shown)) .. fg(C.muted, " ›")
-		lines[1] = string.rep(" ", math.max(0, (CAL_W - #title - 4) // 2)) .. head
-		local hdr = {}
-		for i, d in ipairs({ "mo", "tu", "we", "th", "fr", "sa", "su" }) do
-			hdr[#hdr + 1] = fg(i >= 6 and lerp_hex(C.peach, "#000000", 0.3) or C.muted, d)
-		end
-		lines[2] = table.concat(hdr, " ")
+		local cur = offset == 0
 		local pulse = 0.5 + 0.5 * math.sin(t() * 4)
-		local row, col, r = {}, 0, 0
-		local function cell(s, colr, d)
-			-- diagonal wipe: each cell appears (row + col) × 22 ms after the reveal starts
-			local at = (r + col) * 0.022
-			if el < at then return fg(C.faint, "░░") end
-			if el < at + 0.06 then return fg(C.accent, "▒▒") end
-			return colr and fg(colr, s) or s
+		local WEEKEND = lerp_hex(C.peach, "#000000", 0.25)
+		local lines = {}
+		local hdr = { fg(C.empty, "wk") }
+		for i, d in ipairs({ "mo", "tu", "we", "th", "fr", "sa", "su" }) do
+			hdr[#hdr + 1] = " " .. fg(i >= 6 and WEEKEND or C.muted, d)
 		end
-		for _ = 1, lead do row[#row + 1] = cell("  ", C.bg); col = col + 1 end
-		for d = 1, days do
-			local s = string.format("%2d", d)
-			local c
-			if offset == 0 and d == now_t.day then
-				local bgc = lerp_hex(CU.rich(C.accent), C.bright, 0.25 * pulse)
-				c = cell("<span background='" .. bgc .. "' foreground='#000000'><b>" .. s .. "</b></span>")
-			elseif col >= 5 then c = cell(s, C.peach)
-			elseif offset == 0 and d < now_t.day then c = cell(s, C.muted)
-			else c = cell(s, C.text) end
-			row[#row + 1] = c
-			col = col + 1
-			if col == 7 then lines[#lines + 1] = table.concat(row, " "); row, col, r = {}, 0, r + 1 end
+		lines[1] = table.concat(hdr)
+		for r = 0, 5 do
+			local d0 = r * 7 - lead + 1 -- the day number in monday's column (may spill into the next / last month)
+			local wk = os.date("%V", os.time({ year = y, month = m, day = d0, hour = 12 }))
+			local cells, today_c = {}, nil
+			for c = 0, 6 do
+				local d = d0 + c
+				local s, col
+				if d < 1 then s, col = string.format("%2d", prev_days + d), "#2e3446"
+				elseif d > days then s, col = string.format("%2d", d - days), "#2e3446"
+				else
+					s = string.format("%2d", d)
+					if cur and d == now_t.day then
+						today_c = c
+						local bgc = lerp_hex(C.accent, C.bright, 0.3 * pulse)
+						s = "<span background='" .. bgc .. "' foreground='#000000'><b>" .. s .. "</b></span>"
+					elseif cur and d < now_t.day then col = c >= 5 and lerp_hex(WEEKEND, "#000000", 0.4) or C.empty
+					else col = c >= 5 and C.peach or C.text end
+				end
+				-- diagonal wipe: each cell lands (row + col) × 22 ms after the reveal starts
+				local at = (r + c) * 0.022
+				if el < at then cells[c] = fg(C.faint, "░░")
+				elseif el < at + 0.06 then cells[c] = fg(C.accent, "▒▒")
+				else cells[c] = col and fg(col, s) or s end
+			end
+			local edge = lerp_hex(C.accent, "#000000", 0.2)
+			local row = {}
+			for c = 0, 7 do -- the gaps between cells; today's become [ ]
+				row[#row + 1] = today_c == c and fg(edge, "<b>[</b>") or (today_c and today_c + 1 == c) and fg(edge, "<b>]</b>") or " "
+				if c < 7 then row[#row + 1] = cells[c] end
+			end
+			local body = table.concat(row)
+			if today_c then body = "<span background='#141026'>" .. body .. "</span>" end
+			lines[#lines + 1] = fg(today_c and C.accent or "#3a4258", wk) .. body
 		end
-		if #row > 0 then lines[#lines + 1] = table.concat(row, " ") end
-		while #lines < 8 do lines[#lines + 1] = "" end -- always 8 rows so the card never jumps
+		-- footer: how far through the month / which month you've scrolled to
+		if cur then
+			local left = days - now_t.day
+			lines[#lines + 1] = fg(C.muted, "day ") .. fg(C.text, (os.date("%j"):gsub("^0+", "")))
+				.. fg(C.muted, " · ") .. fg(C.lavender, tostring(left)) .. fg(C.muted, left == 1 and " day left" or " days left")
+		else
+			lines[#lines + 1] = fg(C.lavender, (offset > 0 and "+" or "") .. offset .. (math.abs(offset) == 1 and " month" or " months"))
+				.. fg(C.muted, " · click → today")
+		end
 		return lines
 	end
 
@@ -880,10 +928,25 @@ do
 	local title_tb, mid_tb, fc_head = box(), box(), box()
 	-- top row: clock block · weather icon (centred in the old art slot) · temperature details
 	local left_tb, info_tb = box(), box()
+	local pclock
+	local function _td_clock_widget()
+		pclock = require("configuration.pixel_clock")(7, { format = "%I:%M" })
+		return pclock
+	end
 	local icon_tb = wibox.widget({ font = ICON_FONT_BIG, align = "center", valign = "center", widget = wibox.widget.textbox })
+	-- the weather as dot-matrix art, like the clock's digits (configuration/pixel_art.lua)
+	local wx_art = require("configuration.pixel_art").weather(6)
 	local top_tb = wibox.widget({
-		{ left_tb, strategy = "exact", width = math.ceil((LEFT_W + 2) * CHW), widget = wibox.container.constraint },
-		{ icon_tb, strategy = "exact", width = math.ceil(ART_W * CHW), widget = wibox.container.constraint },
+		{
+			{
+				-- the lock screen's pixel clock (configuration/pixel_clock.lua), seconds bar under it
+				{ _td_clock_widget(), left = math.ceil(CHW), top = 2, bottom = 6, widget = wibox.container.margin },
+				left_tb, layout = wibox.layout.fixed.vertical,
+			},
+			strategy = "exact", width = math.ceil((LEFT_W + 2) * CHW), widget = wibox.container.constraint,
+		},
+		{ { wx_art, halign = "center", valign = "center", widget = wibox.container.place },
+			strategy = "exact", width = math.ceil(ART_W * CHW), widget = wibox.container.constraint },
 		{ info_tb, left = math.ceil(CHW), widget = wibox.container.margin },
 		layout = wibox.layout.fixed.horizontal,
 	})
@@ -900,13 +963,12 @@ do
 		days[i] = box("center")
 		fc_row:add(wibox.widget({ days[i], strategy = "exact", width = math.ceil(7 * CHW), widget = wibox.container.constraint }))
 	end
-	local rule_a, rule_b = box(), box()
-	-- thin ─ rules, the same as every other hover window
-	local rule_t = box()
-	rule_t:set_markup(rule(W)); rule_a:set_markup(rule(W)); rule_b:set_markup(rule(W))
-	local bottom = wibox.widget({ rule_b, fc_head, fc_row, layout = wibox.layout.fixed.vertical })
+	-- section headers carry their own rules ([▒] title ───┬───), so no bare dividers
+	local mid_head = box()
+	local function gap(w) return wibox.widget({ w, top = 6, widget = wibox.container.margin }) end
+	local bottom = wibox.widget({ fc_head, fc_row, layout = wibox.layout.fixed.vertical })
 	_td.layout = wibox.widget({
-		{ title_tb, rule_t, top_tb, rule_a, mid_tb, bottom, layout = wibox.layout.fixed.vertical },
+		{ title_tb, gap(top_tb), gap(mid_head), mid_tb, bottom, layout = wibox.layout.fixed.vertical },
 		strategy = "exact", width = math.ceil((W + 1) * CHW) + 2, -- one spare cell so nothing wraps
 		widget = wibox.container.constraint,
 	})
@@ -969,6 +1031,7 @@ do
 		if _wx then
 			local kind = art_kind(_wx.cond)
 			icon_tb:set_markup(fg(KIND_COL[kind] or C.text, weather_glyph(_wx.cond)))
+			wx_art.kind = kind
 			local col = air_temp_color(_wx.temp)
 			local cur = _wx.cur
 			local feels = tonumber(cur.FeelsLikeC) or _wx.temp
@@ -995,25 +1058,44 @@ do
 			else st = fg(C.muted, "waiting…") end
 			R = { TW.shimmer(8, 0), st, TW.shimmer(10, 4), TW.shimmer(7, 8), "" }
 		end
-		local out = {}
-		for i = 1, 5 do out[i] = " " .. L[i] end
-		left_tb:set_markup(table.concat(out, "\n"))
+		if pclock then pclock:update(t()) end
+		wx_art:update(t())
+		-- the seconds as a [ ] bar, its edge cell fading ░▒▓
+		local cells, frac = 18, (ss + (t() % 1)) / 60
+		local exact = frac * cells
+		local full = math.floor(exact)
+		local E = { "░", "▒", "▒", "▒", "▒", "▓", "▓" } -- (the edge cell fades ░▒▓, like the mic meter; no ▏▎▍ slivers)
+		local part = full < cells and E[math.floor((exact - full) * 8)] or nil
+		local br = lerp_hex(C.lavender, "#000000", 0.45)
+		local sbar = fg(br, "<b>[</b>") .. fg(C.lavender, string.rep("█", full) .. (part or ""))
+			.. fg("#262c38", string.rep("░", cells - full - (part and 1 or 0))) .. fg(br, "<b>]</b>")
+			.. fg(C.muted, string.format(" %02ds", ss))
+		left_tb:set_markup(" " .. sbar .. "\n " .. L[4] .. fg(C.muted, " " .. os.date("%p"):lower()) .. "\n " .. L[5])
 		info_tb:set_markup(table.concat(R, "\n"))
 	end
 	local function render_mid()
 		local cl = cal_lines(_cal_offset)
 		local out = {}
+		mid_head:set_markup(sec({ { m = cal_title(_cal_offset) }, { upto = CAL_W + 2, j = "┬" },
+			{ m = " " .. tag("outside", C.cyan) }, { upto = W } }))
 		for i = 1, 8 do
 			-- no weather yet: shimmering placeholder rows where the details will land
 			local dl = _wx and (details[i] or "") or (i <= 7 and (fg(C.muted, pad(({ "humid", "wind", "uv", "air", "sun", "", "moon" })[i], 6)) .. TW.shimmer(16, i * 3)) or "")
 			out[i] = " " .. padv(cl[i] or "", CAL_W) .. fg(RULE, " │ ") .. dl
+		end
+		for i = 9, #cl do out[i] = " " .. padv(cl[i], CAL_W) .. fg(RULE, " │")
 		end
 		mid_tb:set_markup(table.concat(out, "\n"))
 	end
 	local function lbl(s) return fg(C.muted, pad(s, 6)) end
 	local function render_static()
 		-- house title: icon · bold title · muted context (like System / Volume / Now playing)
-		title_tb:set_markup(tip_title(ic(IC.clock, C.accent), "Today", fg(C.muted, esc(WX_CITY))))
+		do -- [▓] today ── kolkata, in the lock screen's header style
+			local edge = lerp_hex(C.accent, "#000000", 0.4)
+			local right = " " .. fg(C.muted, os.date("%A"):lower()) .. fg(C.empty, " · ") .. fg(C.muted, esc(WX_CITY:lower()))
+			title_tb:set_markup(sec({ { m = ic("\u{f017}", C.accent) .. "  " .. fg(C.bright, "<b>today</b>") .. " " },
+				{ upto = W - visible_len(right) }, { m = right } }))
+		end
 		details = {}
 		if not _wx then
 			details[1] = fg(C.muted, "weather loading…")
@@ -1040,7 +1122,8 @@ do
 		end
 		-- forecast header + columns
 		-- section headings in accent, like the System window's "top cpu / top memory"
-		fc_head:set_markup(" " .. padv(fg(C.accent, "next hours"), 29) .. fg(RULE, " │ ") .. fg(C.accent, "next days"))
+		fc_head:set_markup(sec({ { m = tag("next hours", C.green) }, { upto = CAL_W + 2, j = "┴" }, { upto = 31, j = "┬" },
+			{ m = " " .. tag("next days", C.yellow) }, { upto = W } }))
 		local now_min = tonumber(os.date("%H")) * 60 + tonumber(os.date("%M"))
 		local slots = {}
 		for di = 1, 2 do
@@ -1090,7 +1173,8 @@ _td.group = interactive(wibox.widget({
 }))
 do
 	local pop = new_popup(_td.layout)
-	local anim = gears.timer({ timeout = 1 / 15, callback = function()
+	_td.pop = pop
+	local anim = gears.timer({ timeout = 1 / 30, callback = function()
 		if not pop.visible then return end
 		_td.render(false)
 	end })
@@ -1520,32 +1604,38 @@ do
 	local function make_flip(label, is_on, on_click)
 		local tb_f = textbox()
 		local st = { k = is_on() and 1 or 0 }
+		-- k: 0 = on (knob right), 1 = muted (knob left, red); three-way flips also stop at
+		-- 0.5 (knob in the middle, orange)
 		local function paint()
 			local k = st.k
-			local on = k > 0.5
-			local col = lerp_hex(C.muted, CU.KILL, k)
+			local col = k <= 0.5 and lerp_hex(C.muted, C.peach, k * 2) or lerp_hex(C.peach, CU.KILL, (k - 0.5) * 2)
+			local knob = k >= 0.75 and CU.KILL or k >= 0.25 and C.peach or C.bright
 			local cells = {}
 			local pos = 2 - math.floor(k * 2 + 0.5) -- muted: knob on the left
 			for i = 0, 3 do
-				cells[#cells + 1] = (i == pos or i == pos + 1) and fg(on and CU.KILL or C.bright, "█")
+				cells[#cells + 1] = (i == pos or i == pos + 1) and fg(knob, "█")
 					or fg(lerp_hex("#2a3140", col, 0.35), "░")
 			end
-			tb_f:set_markup(fg(on and C.fg or C.muted, label .. " ") .. fg(CU.RULE, "[")
+			tb_f:set_markup(fg(k >= 0.25 and knob or C.muted, label .. " ") .. fg(CU.RULE, "[")
 				.. table.concat(cells) .. fg(CU.RULE, "]"))
 		end
 		paint()
 		local box = interactive(tb_f, 3)
 		box:buttons(awful.button({}, 1, on_click))
-		return box, function(on) animate(st, st.k, on and 1 or 0, 0.18, function(v) st.k = v; paint() end) end
+		return box, function(on)
+			local to = on == true and 1 or (on == false or on == nil) and 0 or on
+			animate(st, st.k, to, 0.18, function(v) st.k = v; paint() end)
+		end
 	end
+	-- notifs: three ways — all (right) · priority only (middle, orange) · do not disturb (left, red)
 	local notif_flip, notif_slide = make_flip("notifs",
 		function() local nm = package.loaded["configuration.notifications"]; return nm and nm.dnd end,
-		function() local nm = require("configuration.notifications"); nm.set_dnd(not nm.dnd) end)
+		function() require("configuration.notifications").cycle() end)
 	gears.timer.delayed_call(function() -- (notifications loads after this module)
 		local nm = package.loaded["configuration.notifications"]
 		if nm and nm.listeners then
 			table.insert(nm.listeners, notif_slide)
-			notif_slide(nm.dnd)
+			notif_slide(nm.LEVEL and nm.LEVEL[nm.mode] or nm.dnd)
 		end
 	end)
 	local sfx_flip
@@ -1887,27 +1977,103 @@ function TW.net_draw()
 		_nettb:set_markup(ic(IC.down, dim) .. " " .. fg(dim, "--.-K") .. "  " .. ic(IC.up, dim) .. " " .. fg(dim, "--.-K"))
 		return
 	end
+	-- state changes: lost (was online), back online, or any other switch → the word decodes in
+	local tn = now()
+	local st = _net.online and "online" or _net.state
+	if TW.net_prev and TW.net_prev ~= st then
+		TW.net_word_t = tn
+		if TW.net_prev == "online" then TW.net_lost_t = tn end
+		if st == "online" then TW.net_joined_t = tn end
+	end
+	TW.net_prev = st
+	local joined = TW.net_joined_t and tn - TW.net_joined_t < 1.5
+	TW.net_anim = TW.net_anim or gears.timer({ timeout = 1 / 15, callback = function() TW.net_draw() end })
+	-- (online with traffic: the arrows bob, so keep the clock running too)
+	local moving = not _net.online or joined or (_net.online and (dl >= 1 or ul >= 1))
+	if moving and not TW.net_anim.started then TW.net_anim:start()
+	elseif not moving and TW.net_anim.started then TW.net_anim:stop() end
+	local GL = { "░", "▒", "▓", "/", "\\", "#", "%", "?", "!" }
+	local function decode(word, col, hatch)
+		local a = TW.net_word_t and (tn - TW.net_word_t) / 0.45 or 1
+		local out = {}
+		for i = 1, #word do
+			local ch = word:sub(i, i)
+			if a < 1 and i > a * (#word + 2) and ch ~= " " then out[#out + 1] = fg(hatch, GL[math.random(#GL)])
+			else out[#out + 1] = fg(type(col) == "function" and col(i) or col, "<b>" .. esc(ch) .. "</b>") end
+		end
+		return table.concat(out)
+	end
+	local cells = TW.net_cells
+	if joined then -- back online: a green fill sweeps the track, "ONLINE" in the middle
+		local k = math.min(1, (tn - TW.net_joined_t) / 0.6)
+		local col = C.green
+		local br, dim = lerp_hex(col, "#000000", 0.45), lerp_hex(col, "#000000", 0.6)
+		local word = "ONLINE"
+		local left = (cells - #word) // 2
+		local fill = math.floor(k * cells + 0.5)
+		local track = {}
+		for i = 1, cells do
+			local inword = i > left and i <= left + #word
+			if not inword then track[#track + 1] = fg(i <= fill and dim or "#262c38", i <= fill and "█" or "·") end
+			if i == left + 1 then track[#track + 1] = decode(word, col, dim) end
+		end
+		_nettb:set_markup(ic(IC.wifi, col) .. " " .. fg(br, "[") .. table.concat(track) .. fg(br, "]"))
+		return
+	end
 	if not _net.online then -- nothing to measure: a hatched bar that says why, like muted volume
-		local st = _net.state
+		local lost = st ~= "connecting" and TW.net_lost_t and tn - TW.net_lost_t < 1.4
 		local col = st == "connecting" and C.yellow or C.red
-		local word = st == "connecting" and "JOINING" or st == "off" and "WIFI OFF" or st == "nodev" and "NO WIFI" or "OFFLINE"
-		local cells = TW.net_cells
+		local word = lost and "LINK LOST" or st == "connecting" and "JOINING" or st == "off" and "WIFI OFF"
+			or st == "nodev" and "NO WIFI" or "OFFLINE"
+		if st ~= "connecting" then -- red breathes slowly; a lost link flashes first
+			local pulse = 0.5 + 0.5 * math.sin(tn * 2.2)
+			col = lerp_hex(C.red, "#000000", 0.25 * pulse)
+			if lost and tn - TW.net_lost_t < 0.7 and math.floor(tn * 10) % 2 == 0 then col = C.bright end
+		end
 		local br, hatch = lerp_hex(col, "#000000", 0.45), lerp_hex(col, "#000000", 0.55)
 		local n = #word
 		if n > cells then word = word:sub(1, cells); n = cells end
 		local left = (cells - n) // 2
-		local h = st == "connecting" and "·" or "╱"
-		_nettb:set_markup(ic(st == "connecting" and IC.wifi or "\u{f05aa}", col) .. " "
-			.. fg(br, "[") .. fg(hatch, string.rep(h, left)) .. fg(col, "<b>" .. word .. "</b>")
-			.. fg(hatch, string.rep(h, cells - n - left)) .. fg(br, "]"))
+		local track = {}
+		local shift = math.floor(tn * 5)
+		for i = 1, cells do
+			local inword = i > left and i <= left + n
+			if not inword then
+				local g
+				if st == "connecting" then -- a comet runs through the track
+					local head = (tn * 9) % (cells + 6) - 3
+					local d = head - i
+					g = (d >= 0 and d < 1) and fg(col, "•") or (d >= 1 and d < 2) and fg(br, "∙") or (d >= 2 and d < 3) and fg(hatch, "·")
+						or fg(lerp_hex(hatch, "#000000", 0.4), "·")
+				else -- the hatch drifts
+					g = fg(hatch, ((i + shift) % 3 == 0) and " " or "╱")
+				end
+				track[#track + 1] = g
+			end
+			if i == left + 1 then
+				local wcol = col
+				if st == "connecting" then -- the word ripples
+					wcol = function(k) return lerp_hex(col, C.bright, 0.5 + 0.5 * math.sin(tn * 7 - k * 0.8)) end
+				elseif not lost and math.random() < 0.04 then
+					TW.net_word_t = tn - 0.2 -- now and then, a glitch
+				end
+				track[#track + 1] = decode(word, wcol, hatch)
+			end
+		end
+		-- joining: the icon climbs through the signal strengths
+		local icon = "\u{f05aa}"
+		if st == "connecting" then icon = ({ "\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}" })[math.floor(tn * 4) % 4 + 1] end
+		_nettb:set_markup(ic(icon, col) .. " " .. fg(br, "[") .. table.concat(track) .. fg(br, "]"))
 		return
 	end
+	TW.net_arrows = nil
 	local off = false
 	-- arrows in saturated colours that light up with traffic: dim when idle, then brighter
 	-- the more is moving (log scale: ~1 KB/s is a glow, ~1 MB/s is full)
 	-- brighter than before: idle only dims to ~60%, and traffic pushes toward a near-white tint
 	local function glow(v, col)
-		local idle = lerp_hex(col, "#000000", 0.4)
+		-- idle (nothing moving): greyed and dark
+		local idle = lerp_hex(lerp_hex(col, "#707480", 0.7), "#000000", 0.42)
 		if v < 0.3 then return idle end
 		local k = math.min(1, 0.45 + math.log(v + 1, 10) / 3 * 0.55)
 		return lerp_hex(idle, lerp_hex(col, "#ffffff", 0.2), k)
@@ -1915,10 +2081,24 @@ function TW.net_draw()
 	-- each number wears its arrow's colour
 	local dcol = off and C.red or glow(dl, "#66f2a6")
 	local ucol = off and C.red or glow(ul, "#ffbe6b")
-	_nettb:set_markup(
-		ic(IC.down, dcol) .. " " .. fg(TW.col(dcol, TW.net_d), speed(dl)) .. "  "
-		.. ic(IC.up, ucol) .. " " .. fg(TW.col(ucol, TW.net_u), speed(ul))
-	)
+	-- nothing moves: the arrows hold still and a light strobes through them instead, down the ↓
+	-- while downloading and up the ↑ while uploading, faster with more traffic (drawn by the overlay;
+	-- the text keeps the arrows' places with invisible copies)
+	local function hid(g) return "<span font_desc='" .. ICON_FONT .. "' foreground='#000000' fgalpha='1'>" .. g .. "</span>" end
+	local CUn = require("configuration.color_util")
+	local function num(c, v)
+		if off then return c end
+		if v < 0.3 then return lerp_hex(c, "#000000", 0.3) end -- idle: grey, a step darker than its arrow
+		return lerp_hex(CUn.saturate(c, 1.6), "#000000", 0.32)
+	end
+	local function act(v) return v < 1 and 0 or math.min(1, 0.3 + math.log(v + 1, 10) / 3 * 0.7) end
+	local pre = IC.down .. " " .. speed(dl):gsub("[\2\3]", "") .. "  " -- (plain text: pango's indices)
+	TW.net_arrows = { dcol = dcol, ucol = ucol, dk = act(dl), uk = act(ul), up_at = #pre,
+		-- the numbers: a richer, darker cut of the arrow's colour, so the arrows lead
+		markup = hid(IC.down) .. " " .. fg(TW.col(num(dcol, dl), TW.net_d), speed(dl)) .. "  "
+			.. hid(IC.up) .. " " .. fg(TW.col(num(ucol, ul), TW.net_u), speed(ul)) }
+	_nettb:set_markup(TW.net_arrows.markup)
+	if TW.net_overlay then TW.net_overlay:emit_signal("widget::redraw_needed") end
 end
 do local d = function() TW.net_draw() end; TW.net_d, TW.net_u = TW.new(d), TW.new(d) end
 lain.widget.net({
@@ -2017,7 +2197,55 @@ gears.timer({ timeout = 10, call_now = true, autostart = true, callback = functi
 	end
 	follow()
 end)()
-local netwidget = _nettb
+-- the arrows, drawn over the readout: each lit by a band of light running through it
+local netwidget
+do
+	local lgi = require("lgi")
+	local Pango, PangoCairo, lcairo = lgi.Pango, lgi.PangoCairo, lgi.cairo
+	local fd_text, fd_icon = Pango.FontDescription.from_string(FONT), Pango.FontDescription.from_string(ICON_FONT)
+	local ov = wibox.widget.base.make_widget()
+	function ov:fit() return 0, 0 end
+	function ov:draw(_, cr, w, h)
+		local a = TW.net_arrows
+		if not a or not _net.online then return end
+		local full = PangoCairo.create_layout(cr)
+		full:set_font_description(fd_text)
+		full:set_markup(a.markup, -1)
+		local _, logical = full:get_pixel_extents()
+		local y0 = (h - logical.height) / 2 -- (where the textbox puts the line)
+		local base = full:get_baseline() / Pango.SCALE
+		local tn = now()
+		for _, q in ipairs({ { IC.down, 0, a.dcol, a.dk, 1 }, { IC.up, a.up_at, a.ucol, a.uk, -1 } }) do
+			local pos = full:index_to_pos(q[2])
+			local l = PangoCairo.create_layout(cr)
+			l:set_font_description(fd_icon)
+			l:set_text(q[1], -1)
+			local _, lg = l:get_pixel_extents()
+			local x, y = pos.x / Pango.SCALE, y0 + base - l:get_baseline() / Pango.SCALE
+			cr:move_to(x, y)
+			PangoCairo.layout_path(cr, l)
+			local col, k = q[3], q[4]
+			if k <= 0 then
+				cr:set_source(gears.color(col))
+			else
+				-- a repeating vertical band: dim → bright → dim, sliding along the arrow
+				local period = lg.height * 1.1
+				local off = (tn * (0.7 + 2.3 * k) * period) % period * q[5]
+				local pat = lcairo.LinearPattern(0, y + off, 0, y + off + period)
+				local r1, g1, b1 = gears.color.parse_color(lerp_hex(col, "#000000", 0.35 * k))
+				local r2, g2, b2 = gears.color.parse_color(lerp_hex(col, "#ffffff", 0.55 * k))
+				pat:add_color_stop_rgb(0, r1, g1, b1)
+				pat:add_color_stop_rgb(0.5, r2, g2, b2)
+				pat:add_color_stop_rgb(1, r1, g1, b1)
+				pat:set_extend(lcairo.Extend.REPEAT)
+				cr:set_source(pat)
+			end
+			cr:fill()
+		end
+	end
+	TW.net_overlay = ov
+	netwidget = wibox.widget({ _nettb, ov, layout = wibox.layout.stack })
+end
 TW.net_draw() -- placeholder right away
 
 -- ── network hover window: header, [tabs], a fixed-size page, and a one-line footer ──
@@ -4410,6 +4638,8 @@ local systray = (function() -- own function scope, so its locals don't count tow
 		SP = math.max(4, math.floor((inner - SLOTS * S) / (SLOTS - 1)))
 	end
 	beautiful.systray_icon_spacing = SP
+	-- the icons sit straight on the strip: no tile of their own (non-ARGB icons are painted on this)
+	beautiful.bg_systray = "#0f0e14"
 	local tray = wibox.widget.systray()
 	tray:set_base_size(S)
 	local pop -- set below
@@ -4479,9 +4709,72 @@ local systray = (function() -- own function scope, so its locals don't count tow
 	hist_wrap.visible = false
 	local hist_attached = false
 	local function notif_mod() return package.loaded["configuration.notifications"] end
+	-- tools under the tray icons: runr · clip · snap · pick (the wifi panel's tile style)
+	local CU = require("configuration.color_util")
+	local function tool_tile(icon, col, label, run)
+		local tb = wibox.widget({ font = FONT, align = "center", valign = "center", widget = wibox.widget.textbox })
+		local w = wibox.widget({ { tb, top = 2, bottom = 2, widget = wibox.container.margin }, widget = wibox.container.background })
+		local level, anim, cur = 0, { _fps = 60 }, col
+		local SH = { "░", "▒", "▓" }
+		local function paint(p)
+			level = p
+			local rich, hot = CU.rich(col), CU.hot(col)
+			cur = lerp_hex(rich, hot, p)
+			w.bg = lerp_hex(C.bg, cur, CU.FILL_REST + (CU.FILL_HOVER - CU.FILL_REST) * p)
+			local sh = SH[math.min(3, 1 + math.floor(p * 2.999))]
+			local sc = lerp_hex(lerp_hex(rich, "#000000", CU.SHADE_DIM), hot, p)
+			local bc = lerp_hex(lerp_hex(rich, "#000000", CU.BRACKET_DIM), hot, p)
+			tb:set_markup(fg(bc, "<b>[</b>") .. fg(sc, sh) .. " " .. ic(icon, cur) .. " " .. fg(cur, "<b>" .. label .. "</b>")
+				.. " " .. fg(sc, sh) .. fg(bc, "<b>]</b>"))
+			w:emit_signal("widget::redraw_needed")
+		end
+		w:set_bgimage(function(_, cr, width, height)
+			if level <= 0.01 or width <= 4 then return end
+			cr:set_source(gears.color(string.format("%s%02x", cur, math.floor(115 * level + 0.5))))
+			cr:rectangle(2, height - 1, width - 4, 1)
+			cr:fill()
+		end)
+		w:connect_signal("mouse::enter", function()
+			animate(anim, level, 1, 0.16, paint)
+			local wb = mouse.current_wibox
+			if wb then w._cw, w._oc = wb, wb.cursor; wb.cursor = "hand2" end
+		end)
+		w:connect_signal("mouse::leave", function()
+			animate(anim, level, 0, 0.22, paint)
+			if w._cw then w._cw.cursor = w._oc or "left_ptr" end
+		end)
+		-- close the tray first, so the tool freezes a clean screen
+		w:buttons(awful.button({}, 1, function()
+			TW.snd.play("click")
+			if pop.visible then pop._close() end
+			gears.timer.start_new(0.18, function() run(); return false end)
+		end))
+		paint(0)
+		return w
+	end
+	-- 2 × 3: runr · clip / snap · pick / updt · v-do, each row splitting the width evenly
+	local tools_row = wibox.widget({
+		{
+			tool_tile("\u{f135}", C.cyan, "runr", function() require("configuration.launcher").open() end),
+			tool_tile("\u{f0ea}", C.lavender, "clip", function() require("configuration.clip_ui").open() end),
+			spacing = 6, layout = wibox.layout.flex.horizontal,
+		},
+		{
+			tool_tile("\u{f030}", C.accent, "snap", function() require("configuration.shot").start() end),
+			tool_tile("\u{f1fb}", C.pink, "pick", function() require("configuration.picker").start() end),
+			spacing = 6, layout = wibox.layout.flex.horizontal,
+		},
+		{
+			tool_tile("\u{f01da}", C.green, "updt", function() require("configuration.updt").open() end),
+			tool_tile("\u{f03d}", C.red, "v-do", function() require("configuration.vdo").start() end),
+			spacing = 6, layout = wibox.layout.flex.horizontal,
+		},
+		spacing = 5, layout = wibox.layout.fixed.vertical,
+	})
 	pop = new_popup(wibox.widget({
 		{ title, hline(), count, expand = "inside", layout = wibox.layout.align.horizontal },
 		{ icons, top = 4, draw_empty = false, widget = wibox.container.margin },
+		{ tools_row, top = 6, widget = wibox.container.margin },
 		{ procs.widget, top = 6, widget = wibox.container.margin },
 		hist_wrap,
 		layout = wibox.layout.fixed.vertical,
@@ -4565,9 +4858,14 @@ return {
 	close_popups = function() for _, p in ipairs(_all_popups) do if p.visible and p._close then p._close() end end end,
 	mytextclock = mytextclock,
 	weatherwidget = weatherwidget,
+	weather = function() return _wx end, -- (the last fetched weather, for the lock screen)
+	weather_glyph = weather_glyph,
 	volwidget = volwidget,
 	volgroup = MIC.volgroup,
 	todaygroup = _td.group,
+	today = _td, -- (.pop, .render: for testing)
+	-- (testing: show a wifi state on the bar until the next real check)
+	net_test = function(state) _net.online = state == "online"; if state ~= "online" then _net.state = state end; TW.net_draw() end,
 	micwidget = MIC.box,
 	toggle_vol_popup = toggle_vol_popup,
 	show_vol_overlay = show_vol_overlay,

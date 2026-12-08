@@ -15,6 +15,8 @@ local theme_path = gears.filesystem.get_configuration_dir() .. "themes/kono_them
 -- Commands to run when AwesomeWM starts (executed by autostart.lua)
 local autostart_commands = {
 	"picom --config ~/.config/picom/picom.conf",
+	-- polkit agent: the system password dialog for pkexec (updt's installs, mintdrivers …); once only
+	"pgrep -f '^/usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1' >/dev/null || /usr/lib/x86_64-linux-gnu/polkit-mate/polkit-mate-authentication-agent-1",
 	--	"~/.config/polybar/launch.sh",
 	--"voxtype daemon",
 }

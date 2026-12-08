@@ -1,5 +1,5 @@
 -- ── app launcher (Mod4+r) + window switcher (Mod4+w) ─────────────────────────────────────
---   ▸ fire▏
+--   / fire▏
 --   ────────────────────────────────────────────────────
 --   [█  Zen Browser            web browser             █]   ← selected: the app's own colour
 --   [░  kitty                  terminal emulator       ░]
@@ -93,6 +93,8 @@ local function load_cache()
 			for k, key in ipairs(FIELDS) do e[key] = v[k] end
 			if e.icon == "" then e.icon = nil end
 			e.name = nice_name(e.name) -- (caches written before the renames)
+			-- colours are worked out fresh (not trusted from the cache): the same as the app's windows
+			e.col = app_colors.by_text((e.id or ""):gsub("%.desktop$", "") .. " " .. (e.name or ""))
 			e.terminal = v[#FIELDS + 1] == "1"
 			local path = v[#FIELDS + 2]
 			if e.icon and path ~= "" then icon_cache[e.icon] = path end
@@ -206,7 +208,7 @@ local function load_apps(done)
 						if e then
 							e.id = id
 							local col = app_colors.by_text(id:gsub("%.desktop$", "") .. " " .. e.name)
-							e.col = col ~= app_colors.DEFAULT and col or C.accent -- unknown apps: the accent
+							e.col = col -- (unknown apps: the default, white, the same as their windows in the bar)
 							list[#list + 1] = e
 						end
 					end
@@ -398,7 +400,7 @@ function rain:draw(_, cr, w, h)
 	cr:clip()
 	cr:set_font_size(12)
 	local rows = math.ceil(h / CELL_H)
-	rain._rows = rows
+	self._rows = rows
 	for c, d in ipairs(drops) do
 		local head = math.floor(d.y)
 		local x = (c - 1) * CELL_W + (w - #drops * CELL_W) / 2
@@ -418,7 +420,7 @@ function rain:draw(_, cr, w, h)
 	end
 	-- ── aura: a slow purple glow behind his body ──
 	local cx0 = w / 2 + GENGAR_DX + G.x
-	rain._cx, rain._fy = cx0, fy
+	self._cx, self._fy = cx0, fy
 	local pulse = 0.5 + 0.5 * math.sin(now() * 2.1)
 	local ay = fy - 62 + G.y
 	local aura = require("lgi").cairo.Pattern.create_radial(cx0, ay, 4, cx0, ay, 78)
@@ -465,19 +467,35 @@ function rain:draw(_, cr, w, h)
 	cr:fill()
 end
 local rain_timer, rain_last
-rain_timer = gears.timer({ timeout = 1 / 30, callback = function()
-	local t = now()
-	local dt = math.min(0.1, t - (rain_last or t))
-	rain_last = t
-	local rows = rain._rows or 16
+local function rain_step(stage, dt)
+	local rows = stage._rows or 16
 	for _, d in ipairs(drops) do
 		d.y = d.y + d.speed * dt * (1 + 1.2 * G.energy) -- pours faster when the list is busy
 		if d.y - d.len > rows then new_drop(d) end
 		if math.random() < 0.08 then d.g[math.random(0, rows)] = glyph() end -- glyphs flicker
 	end
-	rain:emit_signal("widget::redraw_needed")
+	stage:emit_signal("widget::redraw_needed")
+end
+rain_timer = gears.timer({ timeout = 1 / 30, callback = function()
+	local t = now()
+	local dt = math.min(0.1, t - (rain_last or t))
+	rain_last = t
+	rain_step(rain, dt)
 end })
 
+-- the title line: [▓] icon name ──────── mode (runr for apps, windows for the switcher)
+local title = line_tb()
+local function set_title(mode)
+	local col = C.accent
+	local edge = comp.helpers.lerp_hex(col, "#000000", 0.4)
+	local name, icon, right = "runr", "\u{f135}", "apps"
+	if mode == "windows" then name, icon, right = "windows", "\u{f2d2}", "switch" end
+	local left = ic(icon, col) .. "  " .. fg(C.bright, "<b>" .. name .. "</b>") .. " "
+	local used = 2 + 2 + #name + 1 + 1 + #right
+	title:set_markup(left .. fg(RULE, string.rep("─", math.max(2, RULE_CELLS - used - 4))) .. " " .. fg(C.muted, right))
+end
+set_title("apps")
+M.set_title = set_title
 local body = wibox.widget({
 	rain,
 	{ prompt, rule(), list, layout = wibox.layout.fixed.vertical },
@@ -494,6 +512,14 @@ do -- fixed height: prompt + rule + ROWS rows
 		{ dpi = screen.primary.dpi }, body, BOX_W, 4000)
 	box.height = math.ceil(h) + 20
 end
+M.icon_surface = icon_surface -- (the clipboard window shows the source app's icon)
+function M.window_size()
+	return box.width, box.height
+end
+function M.window_position(s)
+	return s.geometry.x + math.floor((s.geometry.width - box.width) / 2),
+		s.geometry.y + math.floor(s.geometry.height * 0.42)
+end
 -- a faint backdrop (needs a compositor for the transparency): click outside to close
 local backdrop = wibox({ type = "dock", ontop = true, visible = false, bg = "#00000055" })
 backdrop:buttons(gears.table.join(
@@ -504,10 +530,55 @@ backdrop:buttons(gears.table.join(
 -- Gengar lives in his own transparent, click-through window above the launcher, so his
 -- silhouette can spill past its edges (picom: no shadow for _KONO_GHOST windows)
 awesome.register_xproperty("_KONO_GHOST", "boolean")
-local ghost = wibox({ type = "utility", ontop = true, visible = false, bg = "#00000000",
-	width = SPRITE_W + 2 * SPRITE_PX, height = SPRITE_H + 2 * SPRITE_PY, input_passthrough = true })
-ghost:set_xproperty("_KONO_GHOST", true)
-ghost:setup({ sprite_m, layout = wibox.layout.fixed.vertical })
+local function mascot_window(widget)
+	local window = wibox({ type = "utility", ontop = true, visible = false, bg = "#00000000",
+		width = SPRITE_W + 2 * SPRITE_PX, height = SPRITE_H + 2 * SPRITE_PY, input_passthrough = true })
+	window:set_xproperty("_KONO_GHOST", true)
+	window:set_widget(widget)
+	return window
+end
+local function place_mascot(window, popup)
+	window.screen = popup.screen
+	window.x = popup.x + 14 + math.floor(RAIN_W / 2 - window.width / 2) + GENGAR_DX
+	window.y = popup.y + popup.height - 10 - FLOOR_H + FEET_SINK - SPRITE_PY - SPRITE_H
+	window.visible = awesome.composite_manager_running
+end
+local ghost = mascot_window(wibox.layout.fixed.vertical(sprite_m))
+
+function M.clipboard_mascot()
+	local stage = wibox.widget.base.make_widget()
+	stage.fit, stage.draw = rain.fit, rain.draw
+	local face = wibox.widget { resize = false, forced_width = SPRITE_W, forced_height = SPRITE_H, widget = wibox.widget.imagebox }
+	local window = mascot_window(wibox.container.margin(face, SPRITE_PX, SPRITE_PX, SPRITE_PY, SPRITE_PY))
+	local frame, last, tick = 1, 0, 0
+	local popup
+	local function sync()
+		if popup then window.opacity = popup.opacity end
+	end
+	local timer = gears.timer({ timeout = 1 / 30, callback = function()
+		local t = now()
+		local dt = math.min(0.1, t - last)
+		last, tick = t, tick + dt
+		if tick >= 1 / SPRITE_FPS and #frames > 0 then
+			frame, tick = frame % #frames + 1, tick % (1 / SPRITE_FPS)
+			face.image = frames[frame]
+		end
+		rain_step(stage, dt)
+	end })
+	return stage, function(host)
+		load_frames()
+		popup, last = host, now()
+		face.image = frames[frame]
+		sync()
+		popup:connect_signal("property::opacity", sync)
+		place_mascot(window, popup)
+		timer:again()
+	end, function()
+		if timer.started then timer:stop() end
+		if popup then popup:disconnect_signal("property::opacity", sync); popup = nil end
+		window.visible = false
+	end
+end
 
 -- ── render ──
 -- per-app tones: dim rest (bright name), hover, focus — computed once per app
@@ -538,7 +609,7 @@ local function clamp01(x) return x < 0 and 0 or (x > 1 and 1 or x) end
 
 -- ── timings ──
 local SEL_IN, SEL_OUT, HOV_DUR = 0.16, 0.34, 0.12 -- deselect fades slower: a short trail
-local DECODE, SHIMMER_EVERY, SHIMMER_DUR = 0.30, 3.4, 1.4 -- a slow, gentle shine
+local DECODE, SHIMMER_EVERY, SHIMMER_DUR = 0.22, 6, 1.2 -- (quiet: a short decode, a rare faint sweep) -- a slow, gentle shine
 local SLIDE_SEL, SLIDE_HOV = 12, 5 -- px the selected / hovered row moves right
 local GLITCH = { "!", "<", ">", "/", "\\", "=", "+", "*", "^", "?", "#", "%", "&", "~", "░", "▒", "▓" }
 
@@ -555,14 +626,12 @@ local function lit(name, pos, base, hi, decode, band, band_col, glitch_col)
 		local m = pos[k - #ch + 1]
 		local col = m and hi or base
 		local glyph = ch
-		if front and i > front and ch ~= " " then
-			glyph = GLITCH[math.random(#GLITCH)]
-			col = glitch_col
-		elseif front and i > front - 2 then
-			col = H.lerp_hex(col, band_col, 0.8) -- the decode front glows
-		elseif bp then
+		if front and i > front and i <= front + 3 and ch ~= " " then -- only a few letters scramble, dimly
+			glyph, col = GLITCH[math.random(#GLITCH)], H.lerp_hex(col, glitch_col, 0.6)
+		elseif front and i > front then col = H.lerp_hex(col, glitch_col, 0.55)
+		elseif bp then -- the sweep: narrow and faint
 			local dist = math.abs(i - bp)
-			if dist < 3.5 then col = H.lerp_hex(col, band_col, (1 - dist / 3.5) * 0.4) end
+			if dist < 2.5 then col = H.lerp_hex(col, band_col, (1 - dist / 2.5) * 0.16) end
 		end
 		out[#out + 1] = m and ("<b>" .. fg(col, esc(glyph)) .. "</b>") or fg(col, esc(glyph))
 	end
@@ -589,10 +658,13 @@ local function prompt_markup(t)
 	-- typed letters pop in bright and settle to white; the caret is a blinking block
 	if state.mode == "windows" then
 		local n = #state.results
-		return fg(C.accent, "▸ ") .. fg(C.bright, "<b>windows</b>") .. fg(C.muted, " (" .. n .. ")"), false
+		return ic("\u{f2d2}", C.accent) .. "  " .. fg(C.bright, "<b>windows</b>") .. fg(C.muted, " (" .. n .. ")"), false
 	end
 	local caret = cursor_on and fg(C.accent, "█") or " "
-	if state.q == "" then return fg(C.accent, "▸ ") .. caret .. fg(C.faint, "search apps…"), false end
+	if state.q == "" then -- the caret sits on the placeholder's "s" (a blinking block with the letter in it)
+		local s1 = cursor_on and "<span background='" .. C.accent .. "' foreground='" .. C.bg .. "'>s</span>" or fg(C.faint, "s")
+		return ic("\u{f135}", C.accent) .. "  " .. s1 .. fg(C.faint, "earch apps…"), false
+	end
 	local out, live = {}, false
 	for i, ch in ipairs(chars(state.q)) do
 		local age = t - (state.qt[i] or 0)
@@ -603,7 +675,7 @@ local function prompt_markup(t)
 		end
 		out[#out + 1] = fg(col, "<b>" .. esc(ch) .. "</b>")
 	end
-	return fg(C.accent, "▸ ") .. table.concat(out) .. caret, live
+	return ic("\u{f135}", C.accent) .. "  " .. table.concat(out) .. caret, live
 end
 
 function M.render()
@@ -664,8 +736,7 @@ function M.render()
 			-- shading steps ░ ▒ ▓ █ as the row lights up; the selected row's blocks point inward
 			local lvl = sv + hv * 0.45 * (1 - sv)
 			local sh = lvl < 0.2 and "░" or lvl < 0.5 and "▒" or lvl < 0.85 and "▓" or "█"
-			local arrow_l = sv > 0.85 and "▶" or sh
-			local arrow_r = sv > 0.85 and "◀" or sh
+			local arrow_l, arrow_r = sh, sh -- (block shades all the way, like the clipboard window)
 			r.lb:set_markup(fg(p.edge, "<b>[</b>") .. fg(p.shade, arrow_l))
 			r.rb:set_markup(fg(p.shade, arrow_r) .. fg(p.edge, "<b>]</b>"))
 			-- name effects
@@ -674,7 +745,7 @@ function M.render()
 			if #cs > NAME_W then name = table.concat(cs, "", 1, NAME_W - 1) .. "…" end
 			local hi = H.lerp_hex(C.bright, p.text, sv)
 			local decode, band
-			if r.selt then
+			if r.selt then -- (selected: a short, quiet decode, then now and then a faint sweep)
 				local a = t - r.selt
 				if a < DECODE then decode = a / DECODE; moving = true
 				else
@@ -888,21 +959,24 @@ end
 -- ── open / close: instant, no fades ──
 local grabber, blink
 function M.close()
-	if box.visible and not state.closing then snd.play(state.mode == "windows" and "close" or "launcher_close") end
+	require("configuration.tools").release("runr")
+	if box.visible and not state.closing then snd.play(state.mode ~= "apps" and "close" or "launcher_close") end
 	if grabber then awful.keygrabber.stop(grabber); grabber = nil end
-	if blink then blink:stop() end
+	if blink and blink.started then blink:stop() end
 	backdrop.visible, box.visible = false, false
 	state.closing, state.casc = nil, nil
-	anim_timer:stop()
-	wake:stop()
-	sprite_timer:stop()
-	rain_timer:stop()
+	for _, timer in ipairs({ anim_timer, wake, sprite_timer, rain_timer }) do
+		if timer.started then timer:stop() end
+	end
 	ghost.visible = false
 end
 function M.open(mode)
 	if box.visible then return end
+	require("configuration.tools").claim("runr", function() M.close() end)
 	state.mode = mode or "apps"
-	snd.play(state.mode == "windows" and "open" or "launcher_open")
+	set_title(state.mode)
+	snd.play(state.mode ~= "apps" and "open" or "launcher_open")
+	state.sel, state.top = 1, 1
 	state.q, state.qt, state.hover, state.flash, state.closing = "", {}, nil, nil, nil
 	for _, r in ipairs(rows) do r.app, r.mouse = nil, nil end -- fresh start: every row animates in
 	G.x, G.vx, G.y, G.vy, G.tx, G.energy, G.op, G.flash = 0, 0, 0, 0, 0, 0, 1, nil
@@ -918,17 +992,11 @@ function M.open(mode)
 	backdrop.width, backdrop.height = s.geometry.width, s.geometry.height
 	backdrop.visible = true
 	box.screen = s
-	box.x = s.geometry.x + math.floor((s.geometry.width - box.width) / 2)
-	box.y = s.geometry.y + math.floor(s.geometry.height * 0.42)
+	box.x, box.y = M.window_position(s)
 	box.visible = true
 	load_frames()
 	if #frames > 0 then sprite.image = frames[frame_i]; sprite_timer:again() end
-	-- Gengar: centred on the rain panel, nudged up-left so he breaks out of the frame
-	ghost.screen = s
-	ghost.x = box.x + 14 + math.floor(RAIN_W / 2 - ghost.width / 2) + GENGAR_DX
-	-- feet (the bottom row of his frames) planted on the floor line of the rain panel
-	ghost.y = box.y + box.height - 10 - FLOOR_H + FEET_SINK - SPRITE_PY - SPRITE_H
-	ghost.visible = awesome.composite_manager_running -- (needs transparency to look right)
+	place_mascot(ghost, box)
 	rain_last = nil
 	rain_timer:again()
 	-- re-check the desktop files now and then (in the background; applies only if they changed)

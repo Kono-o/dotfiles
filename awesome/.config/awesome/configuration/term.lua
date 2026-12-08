@@ -39,10 +39,25 @@ table.insert(awful.rules.rules, {
 	callback = function(c)
 		local kind = kind_of(c)
 		if not kind then return end
-		if spare[kind] and spare[kind].valid then return end -- (a revealed one re-managed: leave it)
+		if spare[kind] and spare[kind].valid then
+			-- a second hidden spare (e.g. after an awesome restart, one already re-adopted): close it,
+			-- or it sits there unused; a revealed one being re-managed is left alone
+			if c.hidden then c:kill() end
+			return
+		end
 		-- no workspace (so it's in no count or list); after the rules, which tag every new client
 		gears.timer.delayed_call(function() if c.valid and c.hidden then c:tags({}) end end)
-		c:geometry({ width = 400, height = 240 }) -- small: showing it resizes it, which also nudges the prompt
+		-- the scratch spare starts at its real size (no resize when shown, so the prompt's right
+		-- side lines up); the tiled one gets its size from the layout, and is repainted after
+		local ok, sc = false, nil
+		if kind == "scratch" then ok, sc = pcall(require, "configuration.scratch") end
+		sc = ok and sc or nil
+		if sc and sc.size then
+			local w, h = sc.size()
+			c:geometry({ width = w, height = h })
+		else
+			c:geometry({ width = 400, height = 240 })
+		end
 		spare[kind] = c
 		starting[kind] = nil
 	end,
@@ -71,7 +86,10 @@ function M.take(kind)
 		c.hidden = false
 		client.focus = c
 		c:raise()
+		-- redraw the prompt once the window has its final size (kitty reports a resize a little
+		-- later): early for the fresh time, again after the resize has landed for the layout
 		gears.timer.start_new(0.05, function() if c.valid then repaint(c) end; return false end)
+		gears.timer.start_new(0.35, function() if c.valid then repaint(c) end; return false end)
 	end
 end
 

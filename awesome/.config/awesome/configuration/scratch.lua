@@ -73,9 +73,15 @@ local function find()
 	end
 end
 
+-- its size on screen (the hidden spare is started at this size too, so showing it doesn't resize
+-- it: starship's $fill lays the prompt out for the width it's drawn at)
+function M.size(s)
+	local wa = (s or awful.screen.focused()).workarea
+	return math.floor(wa.width * W), math.floor(wa.height * H)
+end
 local function place(c)
 	local wa = (c.screen or awful.screen.focused()).workarea
-	local w, h = math.floor(wa.width * W), math.floor(wa.height * H)
+	local w, h = M.size(c.screen)
 	c:geometry({ x = wa.x + math.floor((wa.width - w) / 2), y = wa.y + math.floor((wa.height - h) / 2.3), width = w, height = h })
 end
 

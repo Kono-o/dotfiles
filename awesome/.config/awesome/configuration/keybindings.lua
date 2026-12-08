@@ -64,14 +64,29 @@ global_key_bindings = gears.table.join(
     --dashboard.toggle()
     end, {description = "toggle dashboard", group = "launcher"}),
 
-    awful.key({}, "Pause", function()
-        require("configuration.sound").play("screenshot")
-        awful.spawn("flameshot gui")
-    end, { description = "run flameshot", group = "launcher" }),
+    -- screenshots (configuration/shot.lua): select + draw, or the whole screen at once
+    awful.key({}, "Print", function() require("configuration.shot").start() end,
+        { description = "snap (screenshot: select, draw, copy / save)", group = "launcher" }),
+    awful.key({}, "Pause", function() require("configuration.shot").start() end,
+        { description = "snap (screenshot: select, draw, copy / save)", group = "launcher" }),
+    awful.key({ "Shift" }, "Print", function() require("configuration.shot").full() end,
+        { description = "snap the whole screen", group = "launcher" }),
+    -- colour picker (configuration/picker.lua)
+    awful.key({ modkey, "Shift" }, "p", function() require("configuration.picker").start() end,
+        { description = "pick (colour picker)", group = "launcher" }),
+    awful.key({ "Control" }, "Print", function() require("configuration.picker").start() end,
+        { description = "pick (colour picker)", group = "launcher" }),
+
+    awful.key({ modkey, "Shift" }, "u", function() require("configuration.updt").toggle() end,
+        { description = "updt (system updates)", group = "launcher" }),
 
     awful.key({ modkey, "Control" }, "s", function()
         require("configuration.sound").toggle() -- all UI sounds on / off (remembered)
     end, { description = "toggle UI sounds", group = "awesome" }),
+
+    awful.key({ modkey }, "x", function()
+        require("configuration.clip_ui").toggle() -- clipboard history (configuration/clip_ui.lua)
+    end, { description = "clip (clipboard history)", group = "launcher" }),
 
     awful.key({ modkey }, "e", function()
         require("configuration.scratch").toggle() -- throwaway terminal (configuration/scratch.lua)
@@ -79,7 +94,7 @@ global_key_bindings = gears.table.join(
 
     awful.key({ modkey }, "r", function()
         require("configuration.launcher").toggle() -- the app launcher (configuration/launcher.lua)
-    end, { description = "app launcher", group = "launcher" }),
+    end, { description = "runr (app launcher)", group = "launcher" }),
 
     awful.key({ modkey, "Shift" }, "n", function ()
         naughty.notify({
@@ -96,7 +111,7 @@ global_key_bindings = gears.table.join(
 
     awful.key({ modkey, "Shift" }, "BackSpace", function()
         local n = require("configuration.notifications")
-        n.set_dnd(not n.dnd)
+        n.cycle()
     end, { description = "toggle do not disturb", group = "notifications" }),
 
     awful.key({ modkey,           }, "s",      hotkeys_popup.show_help,
@@ -199,10 +214,7 @@ global_key_bindings = gears.table.join(
     awful.key({ }, "XF86AudioMute", function()
         awful.spawn("pactl set-sink-mute @DEFAULT_SINK@ toggle")
         awesome.emit_signal("widget::volume")
-    end, {description = "toggle mute", group = "media"}),
-    awful.key({ modkey }, "v", function()
-        toggle_vol_popup()
-    end, {description = "toggle volume popup", group = "media"})
+    end, {description = "toggle mute", group = "media"})
 )
 
 -- Bind all key numbers to tags.
