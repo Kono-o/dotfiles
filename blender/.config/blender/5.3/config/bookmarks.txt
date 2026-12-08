@@ -1,7 +1,7 @@
 [Bookmarks]
 [Recent]
-/home/kono/Downloads/
 /media/kono/HDD/dev/hand/
+/home/kono/Downloads/
 /media/kono/HDD/3d/projects/
 /media/kono/HDD/sync/duruv/
 /media/kono/HDD/

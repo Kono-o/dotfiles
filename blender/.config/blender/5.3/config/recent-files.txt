@@ -1,3 +1,4 @@
+/media/kono/HDD/dev/hand/magimountain.blend
 /media/kono/HDD/dev/hand/hand.blend
 /media/kono/HDD/3d/projects/konquer.blend
 /media/kono/HDD/3d/projects/SHADER.blend
