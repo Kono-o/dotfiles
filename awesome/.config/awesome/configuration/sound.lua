@@ -72,7 +72,7 @@ end
 gears.timer.start_new(2, function()
 	local cmd = "for f in '" .. DIR .. "'*.wav; do n=${f##*/}; " .. PACTL
 		.. " upload-sample \"$f\" \"" .. PREFIX .. "${n%.wav}\" >/dev/null 2>&1; done"
-	awful.spawn.easy_async({ "sh", "-c", cmd }, function() ready = true end)
+	awful.spawn.easy_async({ "sh", "-c", cmd }, function(_, _, _, code) ready = code == 0 end)
 	return false
 end)
 

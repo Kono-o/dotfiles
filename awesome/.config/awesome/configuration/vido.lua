@@ -1,4 +1,4 @@
--- ── vido: the screen recorder (Mod4+Shift+R · the tray's vido tile) ───────────────────────
+-- ── vido: the screen recorder (Print Screen · Mod4+Shift+R · the tray's vido tile) ─────────
 -- Like snap, minus the drawing: the live screen dims, drag a region (click a window · space for
 -- the whole screen), pick a few options in the dock beside it and hit record (enter).
 --   ● record        enter            audio    a   none · mic · system · mic + system
@@ -6,11 +6,13 @@
 --   delay       d   off · 3 · 5 · 10 s               format   g   mp4 · mkv · webm · gif
 --   codec           h.264 · h.265 · vp9 · av1        quality      max · high · balanced · small
 --   size            original · 1080p · 720p · 480p   cap          no limit · 8 … 100 MB
+--   streamer        forced on for this recording (default) · or left as the tray has it
 -- While recording:
 --   · a thin frame sits just outside the region (never in the video)
 --   · the bar shows [REC ● 00:42] in place of part of the music widget (it borrows the width,
---     so nothing else on the bar moves); click it, or Mod4+Shift+R again, to stop
---   · streamer mode is forced on and locked (addresses, network names, the city, clipboard and
+--     so nothing else on the bar moves); click it or press Print Screen again to stop
+--   · click [×] on the badge, then [discard?], to cancel without saving
+--   · streamer mode is forced on and locked unless turned off in the dock (addresses, network names, the city, clipboard and
 --     notification text stay hidden until the recording ends)
 -- When it stops: [✓ saved 00:42] for a few seconds (click: open it), the file's copied to the
 -- clipboard as a file (paste it into a chat), and a card with a thumbnail.
@@ -25,6 +27,9 @@ local comp = require("configuration.wibox_components")
 local snd = require("configuration.sound")
 local tools = require("configuration.tools")
 local stm = require("configuration.streamer")
+local filter_panel = require("configuration.filter_panel")
+local video_filters = require("configuration.video_filters")
+local preview_capture = require("configuration.vido_preview")
 local C = comp.colors
 local lerp = comp.helpers.lerp_hex
 local xesc = gears.string.xml_escape
@@ -45,7 +50,7 @@ local DIGITS = {
 	["8"] = { "###", "#.#", "###", "#.#", "###" }, ["9"] = { "###", "#.#", "###", "..#", "###" },
 }
 local RULE = "#3a4252"
-local REC = "#ff1f3d" -- (full-saturation red: vido is a recorder, it should look like one)
+local REC = C.red
 local function now() return GLib.get_monotonic_time() / 1e6 end
 local function clamp(v, a, b) return v < a and a or v > b and b or v end
 local function ease(t) t = clamp(t, 0, 1); return 1 - (1 - t) ^ 3 end
@@ -59,17 +64,25 @@ local function sp(col, s, bold)
 	return bold and "<b>" .. s .. "</b>" or s
 end
 local function tilde(p) return (p:gsub("^" .. HOME:gsub("%p", "%%%0"), "~")) end
+local function path_tail(path, n)
+	local start = utf8.offset(path, -n, #path + 1)
+	return start and start > 1 and "…" .. path:sub(start) or path
+end
 local function mmss(sec)
 	sec = math.max(0, math.floor(sec))
 	if sec >= 3600 then return string.format("%d:%02d:%02d", sec // 3600, sec % 3600 // 60, sec % 60) end
 	return string.format("%02d:%02d", sec // 60, sec % 60)
 end
-local function play(n, gap) snd.play(n, gap) end
+local cfg
+local function play(n, gap) if cfg.sound then snd.play(n, gap) end end
 
 -- ── settings ──
-local cfg = {
+cfg = {
 	dir = HOME .. "/Videos/vido", audio = "none", fps = 30, format = "mp4", cursor = true, delay = 3,
 	codec = "h264", quality = "balanced", scale = 0, limit = 0,
+	streamer = true, -- (force streamer mode on while this records)
+	dim = 0.6, sound = true, outline = true, copy_file = true, notify_saved = true,
+	name = "date", filters = "[]",
 }
 do
 	local f = loadfile(CFG_FILE)
@@ -92,7 +105,7 @@ local AUDIO_ICON = { none = "\u{f075f}", mic = "\u{f130}", system = "\u{f028}", 
 --   size     original · 1080p · 720p · 480p (height, never upscaled)
 --   limit    a file-size cap (for chats): the bitrate's worked out from the length
 local OPTS = {
-	audio = AUDIO, fps = { 15, 24, 30, 60 }, format = { "mp4", "mkv", "webm", "gif" }, cursor = { true, false },
+	audio = AUDIO, fps = { 15, 24, 30, 60 }, format = { "mp4", "mkv", "webm", "gif" }, cursor = { true, false }, streamer = { true, false },
 	delay = { 0, 3, 5, 10 }, codec = { "h264", "h265", "vp9", "av1" }, quality = { "max", "high", "balanced", "small" },
 	scale = { 0, 1080, 720, 480 }, limit = { 0, 8, 10, 25, 50, 100 },
 }
@@ -136,11 +149,16 @@ local function measure(cr, s, font) return layout_for(cr, s, font or FONT):get_p
 local S -- the session while choosing a region; nil otherwise
 local R -- the recording, while one runs (and while it's being finished)
 awesome.register_xproperty("_KONO_GHOST", "boolean")
+awesome.register_xproperty("_KONO_REC_EDGE", "boolean")
 local ov = wibox({ ontop = true, visible = false, type = "splash", bg = "#00000000", cursor = "crosshair" })
 ov:set_xproperty("_KONO_GHOST", true)
 local canvas = wibox.widget.base.make_widget()
 ov.widget = canvas
-local function dirty() canvas:emit_signal("widget::redraw_needed") end
+local anim
+local function dirty()
+	canvas:emit_signal("widget::redraw_needed")
+	if anim and not anim.started then anim:start() end
+end
 local function norm(x0, y0, x1, y1)
 	return { x = math.min(x0, x1), y = math.min(y0, y1), w = math.abs(x1 - x0), h = math.abs(y1 - y0) }
 end
@@ -152,9 +170,10 @@ end
 
 -- hit regions, rebuilt each draw
 local Rg, Rnext = {}, {}
-local CHW
+local CHW, panel_transform
 local function reg(x, y, w, h, t)
 	t = t or {}
+	x, y, w, h = filter_panel.transform(panel_transform, x, y, w, h, t)
 	t.x, t.y, t.w, t.h = x, y, w, h
 	Rnext[#Rnext + 1] = t
 	return S and inside(t, S.mx, S.my)
@@ -219,7 +238,7 @@ end
 --   ● record · folder | ✕ cancel
 -- each ▾ opens a dropdown card beside it (header + choices), like snap's
 local DW, DROW, DSEP = 224, 20, 7
-local DOCK_H = 8 + 12 * DROW + 3 * DSEP + 6
+local DOCK_H = 8 + 14 * DROW + 3 * DSEP + 6
 local function dock_pos()
 	local s, g = S.sel, S.g
 	local x, side = s.x + s.w + 9, "right"
@@ -303,12 +322,98 @@ local function draw_menu(cr, x, by, side, key)
 		yy = yy + 20
 	end
 end
+local function slider(cr, x, y, fraction, change, persist, control)
+	local cells = 18
+	local n = math.floor(clamp(fraction, 0, 1) * cells + 0.5)
+	local label = sp(C.muted, "[") .. sp(C.lavender, string.rep("█", n)) .. sp(C.faint, string.rep("░", cells - n)) .. sp(C.muted, "]")
+	local w = text(cr, label, x, y)
+	local function at(px) change(clamp((px - x - CHW) / (w - 2 * CHW), 0, 1)) end
+	reg(x, y - 1, w, 20, { press = at, drag = at, up = persist, control = control })
+end
+
+local function draw_settings(cr, x, by, side)
+	local w, h = 315, 220
+	local left = side == "left" and x - w - 6 or x + DW + 6
+	if left + w > S.g.width - 4 then left = x - w - 6 end
+	left = clamp(left, 4, math.max(4, S.g.width - w - 4))
+	local y = clamp(by + DROW - h, 4, math.max(4, S.g.height - h - 4))
+	card(cr, left, y, w, h)
+	local yy = y + 7 + header(cr, left + 8, y + 4, w - 16, "\u{f013}", "settings", C.lavender)
+	local function item(label, value, action, cursor)
+		row(cr, left + 4, yy, w - 8, sp(C.text, label), sp(C.muted, value), false,
+			{ press = action, cursor = cursor, col = C.lavender })
+		yy = yy + DROW
+	end
+	local function toggle(key, label)
+		item(label, cfg[key] and "on" or "off", function() cfg[key] = not cfg[key]; save_cfg() end)
+	end
+	item("save to", xesc(path_tail(S.edit_dir or tilde(cfg.dir), 19)) .. (S.edit_dir and "▏" or ""), function()
+		S.edit_dir = S.edit_dir or tilde(cfg.dir)
+	end, "xterm")
+	item("filename", cfg.name == "date_region" and "date + region" or "date", function()
+		cfg.name = cfg.name == "date_region" and "date" or "date_region"
+		save_cfg()
+	end)
+	item("open folder", "→", function()
+		gears.filesystem.make_directories(cfg.dir)
+		awful.spawn({ "xdg-open", cfg.dir }, false)
+		close()
+	end)
+	toggle("outline", "recording outline")
+	toggle("copy_file", "copy saved file")
+	toggle("notify_saved", "saved notification")
+	toggle("sound", "sound")
+	text(cr, sp(C.text, "dim"), left + 18, yy)
+	slider(cr, left + 75, yy, cfg.dim / .95, function(f) cfg.dim = .95 * f end, save_cfg)
+	text(cr, sp(C.muted, math.floor(cfg.dim * 100 + .5) .. "%"), left + w - 46, yy)
+end
+
+local function update_preview()
+	local rect = even(S.sel)
+	S.preview:request(rect, video_filters.output_graph(rect.w, rect.h, cfg.format, cfg.scale, cfg.filters))
+end
+
+local function close_menu()
+	if S.menu == "filters" then S.preview:pause() end
+	S.menu = nil
+end
+
+local function draw_filters(cr, placed)
+	cr:save()
+	cr:translate(placed.x, placed.y)
+	cr:scale(placed.scale, placed.scale)
+	panel_transform = placed
+	filter_panel.draw(cr, 0, 0, {
+		colors = C, sp = sp, card = card, row = row, text = text, measure = measure,
+		header = function(ctx, px, py, w) header(ctx, px, py, w, "\u{f0d0}", "filters", C.lavender) end,
+		slider = function(ctx, px, py, fraction, set, id) slider(ctx, px, py, fraction, set, save_cfg, "param_" .. id) end,
+	}, {
+		label = "Frame preview · effects apply on save", stack = S.effects, index = S.fx_index, tab = S.fx_tab,
+		supports = video_filters.supports, params = video_filters.params,
+		before = S.preview_before,
+		status = S.preview.error or (S.preview.requested ~= S.preview.finished and S.preview.requested and "Applying…" or nil),
+		compare = function() S.preview_before = not S.preview_before end,
+		close = close_menu, page = function(tab) S.fx_tab = tab end,
+		select = function(i) S.fx_index = i end,
+		change = function(action, value)
+			S.fx_index = filter_panel.change(S.effects, S.fx_index, action, value)
+			S.fx_tab = "stack"
+			cfg.filters = video_filters.encode(S.effects)
+			S.preview_before = false
+			update_preview()
+			if action ~= "parameter" then save_cfg() end
+		end,
+	})
+	panel_transform = nil
+	cr:restore()
+end
+
 local function draw_dock(cr)
 	local x, y, side = dock_pos()
 	card(cr, x, y, DW, DOCK_H)
 	local by, w = y + 4, DW - 8
 	local function sep() rgb(cr, RULE); cr:rectangle(x + 10, by + 3, DW - 20, 1); cr:fill(); by = by + DSEP end
-	local function tick(id) return sp(S.menu == id and MENU[id].col or "#5b6298", "▾") end
+	local function tick(id) return sp(S.menu == id and (MENU[id] and MENU[id].col or C.lavender) or "#5b6298", "▾") end
 	local menu_y
 	local function opt(key, glyph, gcol, label)
 		if S.menu == key then menu_y = by end
@@ -329,6 +434,12 @@ local function draw_dock(cr)
 		.. lab("cursor", cfg.cursor and "shown" or "hidden", not cfg.cursor), nil, false,
 		{ col = C.peach, press = function() cycle("cursor") end })
 	by = by + DROW
+	-- streamer mode for this recording: on hides addresses / names / clipboard / notifications
+	-- until it ends (and can't be turned off meanwhile); off leaves the tray toggle as it is
+	row(cr, x + 4, by, w, sp(cfg.streamer and C.lavender or C.muted, cfg.streamer and "\u{f033e}" or "\u{f05f9}") .. "  "
+		.. lab("streamer", cfg.streamer and "forced on" or (stm.on and "on (tray)" or "off"), not cfg.streamer and not stm.on), nil, false,
+		{ col = C.lavender, press = function() cycle("streamer") end })
+	by = by + DROW
 	opt("delay", "\u{f051f}", cfg.delay == 0 and C.muted or C.yellow, lab("delay", cfg.delay == 0 and "off" or (cfg.delay .. " s"), cfg.delay == 0))
 	sep()
 	-- output
@@ -338,18 +449,28 @@ local function draw_dock(cr)
 	opt("scale", "\u{f065}", C.cyan, lab("size", px(cfg.scale), cfg.scale == 0))
 	opt("limit", "\u{f1c0}", cfg.limit == 0 and C.muted or C.yellow, lab("cap", mb(cfg.limit), cfg.limit == 0 or gif))
 	sep()
+	for _, item in ipairs({
+		{ "filters", "\u{f0d0}", #S.effects > 0 and ("filters · " .. #S.effects) or "filters" },
+		{ "settings", "\u{f013}", "settings" },
+	}) do
+		local key = item[1]
+		if S.menu == key then menu_y = by end
+		row(cr, x + 4, by, w, sp(C.lavender, item[2]) .. "  " .. sp(C.text, item[3]), tick(key), S.menu == key, {
+			control = key, col = C.lavender, press = function()
+				if S.menu == key then close_menu(); return end
+				S.menu, S.menu_t = key, now()
+				if key == "filters" then S.preview_before = false; update_preview() end
+			end,
+		})
+		by = by + DROW
+	end
+	sep()
 	row(cr, x + 4, by, w, sp(REC, "●") .. "  " .. sp(C.bright, "record", true), nil, true,
 		{ col = REC, press = function() start_rec() end })
 	by = by + DROW
-	row(cr, x + 4, by, w, sp(C.accent, "\u{f07b}") .. "  " .. sp(C.text, "open folder"), nil, false,
-		{ col = C.accent, press = function()
-			gears.filesystem.make_directories(cfg.dir)
-			awful.spawn({ "xdg-open", cfg.dir }, false); close()
-		end })
-	by = by + DROW
-	sep()
 	row(cr, x + 4, by, w, sp(C.red, "✕") .. "  " .. sp(C.text, "cancel"), nil, false, { col = C.red, press = function() close() end })
-	if S.menu and menu_y then
+	if S.menu == "settings" then draw_settings(cr, x, menu_y, side)
+	elseif S.menu and menu_y then
 		local k = ease((now() - (S.menu_t or 0)) / 0.08)
 		if k < 1 then
 			S.busy = now()
@@ -417,11 +538,30 @@ function canvas:draw(_, cr, W, H)
 	local t = now()
 	local k = ease((t - S.t0) / T_IN) * (S.closing and (1 - ease((t - S.closing) / T_OUT)) or 1)
 	local hi = S.sel or S.hover
+	if S.menu == "filters" and S.sel and not S.closing then
+		local placed, area = filter_panel.layout(S.sel, W, H)
+		cr:set_source_rgba(0, 0, 0, area == S.sel and cfg.dim or 1)
+		cr:paint()
+		local image = not S.preview_before and S.preview.filtered or S.preview.original
+		if image then
+			cr:save()
+			cr:translate(area.x, area.y)
+			cr:scale(area.w / image:get_width(), area.h / image:get_height())
+			cr:set_source_surface(image, 0, 0)
+			cr:rectangle(0, 0, image:get_width(), image:get_height())
+			cr:fill()
+			cr:restore()
+		end
+		frame(cr, area, false)
+		draw_filters(cr, placed)
+		Rg = Rnext
+		return
+	end
 	-- dim around the region
 	cr:set_fill_rule(cairo.FillRule.EVEN_ODD)
 	cr:rectangle(0, 0, W, H)
 	if hi then cr:rectangle(hi.x, hi.y, hi.w, hi.h) end
-	cr:set_source_rgba(0, 0, 0, 0.6 * k)
+	cr:set_source_rgba(0, 0, 0, cfg.dim * k)
 	cr:fill_preserve()
 	cr:save(); cr:clip(); cr:set_source(DOTS); cr:paint_with_alpha(k); cr:restore()
 	cr:new_path()
@@ -508,7 +648,7 @@ local function set_cursor()
 	if S.drag then return end
 	local c = "crosshair"
 	local r = region_at(S.mx, S.my)
-	if r then c = "left_ptr"
+	if r then c = r.cursor or "left_ptr"
 	elseif S.mode == "edit" then
 		local h = handle_at(S.mx, S.my)
 		if h then
@@ -519,11 +659,19 @@ local function set_cursor()
 	if ov.cursor ~= c then ov.cursor = c end
 end
 
+local function accept_directory()
+	if not S.edit_dir then return end
+	local dir = S.edit_dir:gsub("^~", HOME)
+	if dir ~= "" then cfg.dir = dir; save_cfg() end
+	S.edit_dir = nil
+end
+
 local function press(b, x, y)
 	if S.mode == "count" then return end
 	if b == 3 then
+		if S.edit_dir then S.edit_dir = nil; return end
 		local r = region_at(x, y)
-		if S.menu then S.menu = nil; return end
+		if S.menu then close_menu(); return end
 		if r and r.back then r.back(); return end
 		if S.mode == "edit" then S.mode, S.sel, S.label = "select", nil, nil; S.hover = window_at(x, y)
 		else close() end
@@ -536,11 +684,13 @@ local function press(b, x, y)
 	end
 	if b ~= 1 then return end
 	local r = region_at(x, y)
+	if S.edit_dir and not (r and r.cursor == "xterm") then accept_directory() end
 	if r then
 		if r.press then r.press(x, y) end
+		if r.drag then S.drag = { kind = "ui", fn = r.drag, up = r.up } end
 		return
 	end
-	if S.menu then S.menu = nil; return end
+	if S.menu then close_menu(); return end
 	if S.mode == "select" then S.drag = { kind = "new", x0 = x, y0 = y }; return end
 	local h = handle_at(x, y)
 	if h then S.drag = { kind = "resize", h = h, r0 = S.sel }; return end
@@ -555,7 +705,8 @@ local function motion(x, y)
 		set_cursor()
 		return
 	end
-	if d.kind == "new" then
+	if d.kind == "ui" then d.fn(x, y)
+	elseif d.kind == "new" then
 		if math.abs(x - d.x0) > 3 or math.abs(y - d.y0) > 3 then d.moved = true end
 		if d.moved then S.hover = norm(d.x0, d.y0, clamp(x, 0, S.g.width), clamp(y, 0, S.g.height)) end
 	elseif d.kind == "resize" then
@@ -576,7 +727,9 @@ local function release(b, x, y)
 	local d = S.drag
 	S.drag = nil
 	if not d then return end
-	if d.kind == "new" then
+	if d.kind == "ui" then
+		if d.up then d.up(x, y) end
+	elseif d.kind == "new" then
 		if d.moved and S.hover and S.hover.w >= 16 and S.hover.h >= 16 then select_rect(S.hover, "region")
 		else
 			local wn = window_at(x, y)
@@ -604,13 +757,28 @@ local function on_mouse(m)
 end
 
 local keygrab
+local path_keys = { slash = "/", period = ".", minus = "-", underscore = "_", asciitilde = "~" }
 local function on_key(mods, key, event)
 	if not S or event ~= "press" then return end
-	if key == "Escape" then if S.menu then S.menu = nil; dirty() else close() end; return end
+	if S.edit_dir then
+		if key == "Escape" then S.edit_dir = nil
+		elseif key == "Return" or key == "KP_Enter" then
+			accept_directory()
+		elseif key == "BackSpace" then
+			local last = utf8.offset(S.edit_dir, -1)
+			if last then S.edit_dir = S.edit_dir:sub(1, last - 1) end
+		else
+			S.edit_dir = S.edit_dir .. (path_keys[key] or (key == "space" and " ") or (utf8.len(key) == 1 and key) or "")
+		end
+		dirty()
+		return
+	end
+	if key == "Escape" then if S.menu then close_menu(); dirty() else close() end; return end
 	if S.mode == "count" then
 		if key == "Return" or key == "KP_Enter" then S.count_end = now() end
 		return
 	end
+	if S.menu == "filters" or S.menu == "settings" then return end
 	local shift = false
 	for _, m in ipairs(mods) do if m == "Shift" then shift = true end end
 	if key == "space" and S.mode == "select" then select_rect(full_rect(), "screen")
@@ -632,7 +800,7 @@ local function on_key(mods, key, event)
 end
 
 -- frames only while something moves
-local anim = gears.timer({ timeout = 1 / 60, callback = function()
+anim = gears.timer({ timeout = 1 / 60, callback = function()
 	if not S then return end
 	local t = now()
 	if S.closing then
@@ -655,7 +823,8 @@ local anim = gears.timer({ timeout = 1 / 60, callback = function()
 		end
 		dirty(); return
 	end
-	if t - S.t0 < T_IN + 0.05 or t - (S.sel_t or 0) < T_UI + 0.05 or t - (S.busy or 0) < 0.05 then dirty() end
+	if t - S.t0 < T_IN + 0.05 or t - (S.sel_t or 0) < T_UI + 0.05 or t - (S.busy or 0) < 0.05 then dirty()
+	else anim:stop() end
 end })
 function M._anim_stop() anim:stop() end
 
@@ -669,6 +838,7 @@ close = function(keep_lock, quiet)
 	if not keep_lock and not R then stm.lock(false) end
 	if not quiet then play("close") end
 	S.closing, S.drag = now(), nil
+	S.preview:close()
 	ungrab()
 	ov.cursor = "left_ptr"
 	anim:again()
@@ -680,6 +850,7 @@ local edges = {}
 local function edge_box()
 	local w = wibox({ ontop = true, visible = false, type = "dock", bg = REC, input_passthrough = true })
 	w:set_xproperty("_KONO_GHOST", true)
+	w:set_xproperty("_KONO_REC_EDGE", true)
 	return w
 end
 local function show_edges(scr, r)
@@ -688,18 +859,19 @@ local function show_edges(scr, r)
 	local sides = {
 		{ x = r.x - T - 1, y = r.y - T - 1, w = r.w + 2 * T + 2, h = T },
 		{ x = r.x - T - 1, y = r.y + r.h + 1, w = r.w + 2 * T + 2, h = T },
-		{ x = r.x - T - 1, y = r.y - 1, w = T, h = r.h + 2 },
-		{ x = r.x + r.w + 1, y = r.y - 1, w = T, h = r.h + 2 },
+		{ x = r.x - T - 1, y = r.y - T - 1, w = T, h = r.h + 2 * T + 2 },
+		{ x = r.x + r.w + 1, y = r.y - T - 1, w = T, h = r.h + 2 * T + 2 },
 	}
 	for i, s in ipairs(sides) do
 		edges[i] = edges[i] or edge_box()
 		local e = edges[i]
-		-- only the sides that fit on the screen (a full-screen recording has none)
-		local ok = s.x >= 0 and s.y >= 0 and s.x + s.w <= g.width and s.y + s.h <= g.height
+		-- Clip each side to this monitor without drawing inside the capture.
+		local x, y = math.max(0, s.x), math.max(0, s.y)
+		local width, height = math.min(g.width, s.x + s.w) - x, math.min(g.height, s.y + s.h) - y
+		local ok = width > 0 and height > 0
 		if ok then
 			e.screen = scr
-			e:geometry({ x = g.x + s.x, y = g.y + s.y, width = s.w, height = s.h })
-			e.bg = lerp(REC, "#000000", 0.15)
+			e:geometry({ x = g.x + x, y = g.y + y, width = width, height = height })
 		end
 		e.visible = ok
 	end
@@ -723,16 +895,16 @@ local function badge_cells()
 	local dim = lerp(REC, "#000000", 0.45)
 	if B.phase == "rec" then
 		-- full-saturation red: it has to be impossible to miss
-		local HOT = "#ff0a1e"
-		local el = R and (os.time() - R.wall0) or 0
+		local el = R and (R.frames and R.frames / R.fps or os.time() - R.wall0) or 0
+		local starting = R and R.started and (R.frames or 0) == 0
 		local blink = (t - B.t0) % 1 < 0.6
-		add("[", "#d0001a", true); add("REC", HOT, true); add(" ")
-		add("●", blink and HOT or "#5a0008"); add(" ")
-		add(mmss(el), "#ffffff", true); add("]", "#d0001a", true)
+		add("[", dim, true); add("REC", REC, true); add(" ")
+		add("●", blink and REC or dim); add(" ")
+		add(starting and "starting" or mmss(el), "#ffffff", true); add("]", dim, true)
 	elseif B.phase == "enc" then
 		local Y = C.yellow
 		add("[", lerp(Y, "#000000", 0.45), true); add(SPIN[math.floor(t * 12) % #SPIN + 1], Y); add(" ")
-		add(B.pct and ((B.what or "encoding") .. " " .. B.pct .. "%") or (B.what or "saving"), C.text)
+		add(B.pct and string.format("%s %02d%%", B.what or "encoding", B.pct) or (B.what or "saving"), C.text)
 		add("]", lerp(Y, "#000000", 0.45), true)
 	elseif B.phase == "done" or B.phase == "raw" then
 		local G = B.phase == "raw" and C.yellow or C.green
@@ -740,8 +912,13 @@ local function badge_cells()
 		add(B.dur or "", C.bright, true); add("]", lerp(G, "#000000", 0.45), true)
 	elseif B.phase == "err" then
 		add("[", dim, true); add("✕", REC, true); add(" failed", C.text); add("]", dim, true)
+	elseif B.phase == "cancel" or B.phase == "cancelled" then
+		add("[", dim, true); add("×", REC, true)
+		add(B.phase == "cancel" and " discarding" or " discarded", C.text)
+		add("]", dim, true)
 	end
 	-- the decode as it changes state: each character scrambles, then locks in left to right
+	if B.phase == "cancelled" then return cells, false end
 	local d = t - (B.phase_t or 0)
 	for i, c in ipairs(cells) do
 		if c[1] ~= " " and d < 0.06 + i * 0.025 then
@@ -759,14 +936,18 @@ local function badge_markup()
 	end
 	return table.concat(out), decoding
 end
-local badge_layout
+local badge_layout, cancel_layout
+local CANCEL_GAP = 4
+local function cancel_markup()
+	return B.phase == "rec" and sp(REC, B.arm_until and "[discard?]" or "[×]", true) or nil
+end
 function badge:fit(_, _, h) return math.floor(B.w + 0.5), h end
 function badge:draw(_, cr, w, h)
 	if w <= 0 then return end
 	badge_layout = badge_layout or PangoCairo.create_layout(cr)
 	badge_layout:set_font_description(Pango.FontDescription.from_string(BAR_FONT))
 	badge_layout:set_markup(B.markup or "", -1)
-	local _, th = badge_layout:get_pixel_size()
+	local tw, th = badge_layout:get_pixel_size()
 	cr:rectangle(0, 0, w, h); cr:clip()
 	if B.phase == "rec" then -- a deep red plate behind it, pulsing with the dot
 		cr:set_source(gears.color((now() - B.t0) % 1 < 0.6 and "#46000b" or "#280005"))
@@ -774,6 +955,18 @@ function badge:draw(_, cr, w, h)
 	end
 	cr:move_to(0, math.floor((h - th) / 2))
 	PangoCairo.show_layout(cr, badge_layout)
+	local cancel = cancel_markup()
+	B.cancel_x = nil
+	if cancel then
+		cancel_layout = cancel_layout or PangoCairo.create_layout(cr)
+		cancel_layout:set_font_description(Pango.FontDescription.from_string(BAR_FONT))
+		cancel_layout:set_markup(cancel, -1)
+		local cw, ch = cancel_layout:get_pixel_size()
+		local x = tw + CANCEL_GAP
+		cr:move_to(x, math.floor((h - ch) / 2))
+		PangoCairo.show_layout(cr, cancel_layout)
+		if x + math.min(cw, 8) <= w then B.cancel_x = x end
+	end
 end
 local measure_l
 local function measure_bar(m)
@@ -806,13 +999,17 @@ end
 local badge_clock
 local function badge_tick()
 	local t = now()
+	if B.arm_until and t >= B.arm_until then B.arm_until = nil end
+	if B.until_t and t >= B.until_t then B.until_t = nil; B.phase = nil end
 	local m, decoding = badge_markup()
-	local target = 0
-	if B.phase then target = measure_bar(m:gsub("<b>", ""):gsub("</b>", "")) + 2 end
-	-- (bold glyphs are a touch wider: measure the real thing once it's settled)
-	if B.phase and not decoding then target = measure_bar(m) + 2 end
-	B.target = target
-	local changed = m ~= B.markup
+	local cancel = cancel_markup()
+	local changed = m ~= B.markup or cancel ~= B.cancel_markup
+	if changed or decoding ~= B.decoding then
+		local target = B.phase and measure_bar(decoding and (m:gsub("</?b>", "")) or m) + 2 or 0
+		if cancel then target = target + CANCEL_GAP + measure_bar(cancel) end
+		B.target, B.decoding, B.cancel_markup = target, decoding, cancel
+	end
+	local target = B.target
 	B.markup = m
 	local moving = math.abs(B.w - target) > 0.5
 	if moving then
@@ -822,28 +1019,39 @@ local function badge_tick()
 	elseif changed then badge:emit_signal("widget::redraw_needed") end
 	if not B.phase and B.w <= 0.5 then B.w = 0; apply_width(); badge_clock:stop(); return end
 	-- fast while something animates; a slow tick for the clock / blink otherwise
-	local fast = moving or decoding or B.phase == "enc"
-	local want = fast and 1 / 30 or 0.25
+	local fast = moving or decoding or B.phase == "cancelled"
+	local want = fast and 1 / 30 or B.phase == "enc" and 1 / 12 or 0.25
 	if badge_clock.timeout ~= want then badge_clock.timeout = want; badge_clock:again() end
-	if B.until_t and t > B.until_t then B.until_t = nil; B.phase = nil end
 end
 badge_clock = gears.timer({ timeout = 1 / 30, callback = badge_tick })
 local function badge_set(phase, extra)
 	B.phase, B.phase_t = phase, now()
+	B.arm_until, B.cancel_x, B.pct = nil, nil, nil
 	if phase == "rec" then B.t0 = now() end
-	B.until_t = (phase == "done" or phase == "raw") and now() + 2.5 or phase == "err" and now() + 4 or nil
+	B.until_t = phase == "cancelled" and now() + 0.7
+		or (phase == "done" or phase == "raw") and now() + 2.5
+		or phase == "err" and now() + 4 or nil
 	for k, v in pairs(extra or {}) do B[k] = v end
 	badge_clock.timeout = 1 / 30
 	badge_clock:again()
 end
-badge:buttons(gears.table.join(
-	awful.button({}, 1, function()
-		if B.phase == "rec" then M.stop()
-		elseif (B.phase == "done" or B.phase == "raw") and B.file then awful.spawn({ "xdg-open", B.file }, false); B.until_t = now() end
-	end),
-	awful.button({}, 3, function()
-		if (B.phase == "done" or B.phase == "raw") and B.file then awful.spawn({ "xdg-open", (B.file:match("^(.*)/")) }, false); B.until_t = now() end
-	end)))
+badge:connect_signal("button::release", function(_, x, _, button)
+	if button == 1 and B.phase == "rec" then
+		if B.cancel_x and x >= B.cancel_x then
+			if B.arm_until and now() < B.arm_until then
+				M.cancel()
+			else
+				B.arm_until = now() + 4
+				badge_tick()
+			end
+		else
+			M.stop()
+		end
+	elseif (B.phase == "done" or B.phase == "raw") and B.file then
+		local path = button == 1 and B.file or button == 3 and B.file:match("^(.*)/")
+		if path then awful.spawn({ "xdg-open", path }, false); B.until_t = now() end
+	end
+end)
 badge:connect_signal("mouse::enter", function()
 	local wb = mouse.current_wibox
 	if wb then B.cw, B.oc = wb, wb.cursor; wb.cursor = "hand2" end
@@ -854,7 +1062,8 @@ badge:connect_signal("mouse::leave", function() if B.cw then B.cw.cursor = B.oc 
 -- capture → a temp mkv (x264 ultrafast, near-lossless: nothing drops frames, and an mkv is still
 -- playable if ffmpeg dies) · stop → encoded to the chosen format / codec / quality / size / cap,
 -- with the progress on the badge · anything failing keeps the raw capture instead of losing it
-local FIELDS = { "pid", "wall0", "cap", "w", "h", "x", "y", "fmt", "codec", "quality", "scale", "limit", "fps", "base", "dir", "audio" }
+local FIELDS = { "pid", "identity", "wall0", "cap", "w", "h", "x", "y", "screen_x", "screen_y",
+	"fmt", "codec", "quality", "scale", "limit", "fps", "base", "dir", "audio", "streamer", "cancelled", "filters", "outline", "copy_file", "notify_saved" }
 local function save_run()
 	local out = { "return {" }
 	for _, k in ipairs(FIELDS) do
@@ -862,8 +1071,12 @@ local function save_run()
 		if v ~= nil then out[#out + 1] = string.format("  %s = %s,", k, type(v) == "string" and string.format("%q", v) or tostring(v)) end
 	end
 	out[#out + 1] = "}"
-	local f = io.open(RUN_FILE, "w")
-	if f then f:write(table.concat(out, "\n")); f:close() end
+	local tmp = RUN_FILE .. ".tmp"
+	local f = io.open(tmp, "w")
+	if not f then return end
+	local written = f:write(table.concat(out, "\n"))
+	local closed = f:close()
+	if written and closed then os.rename(tmp, RUN_FILE) end
 end
 local function forget_run() os.remove(RUN_FILE) end
 local function fsize(path)
@@ -875,19 +1088,29 @@ end
 local function human(n) return n >= 1e6 and string.format("%.1f MB", n / 1e6) or string.format("%d KB", math.floor(n / 1e3)) end
 
 -- is this ffmpeg still running? (a zombie counts as gone)
-local function alive(pid)
+local function ffmpeg_start(pid)
 	local f = io.open("/proc/" .. pid .. "/stat")
-	if not f then return false end
+	if not f then return nil end
 	local st = f:read("*l") or ""
 	f:close()
-	return not st:match("^%d+ %b() Z") and st:find("ffmpeg", 1, true) ~= nil
+	local fields = st:match("^%d+ %(ffmpeg%) ([^Z]%s.+)$")
+	if not fields then return nil end
+	local i = 0
+	for field in fields:gmatch("%S+") do
+		i = i + 1
+		if i == 20 then return field end
+	end
+end
+local function alive(pid, expected)
+	local start = ffmpeg_start(pid)
+	return start ~= nil and (not expected or start == expected)
 end
 -- run ffmpeg; done(ok) is called exactly once: on its exit, or when a poll finds it gone (in case
 -- the exit never gets reported), or after `timeout` s (it's killed then)
 local function job(args, o)
 	o = o or {}
 	local fired, t0 = false, now()
-	local poll
+	local poll, identity
 	local function fin(ok)
 		if fired then return end
 		fired = true
@@ -904,11 +1127,18 @@ local function job(args, o)
 		exit = function(reason, code) fin(reason == "exit" and code == 0) end,
 	})
 	if type(pid) ~= "number" then gears.timer.delayed_call(function() fin(false) end); return end
+	identity = ffmpeg_start(pid)
 	poll = gears.timer({ timeout = 1, autostart = true, callback = function()
 		if fired then poll:stop(); return end
-		if o.timeout and now() - t0 > o.timeout then awesome.kill(pid, 9); fin(false); return end
+		if o.timeout and now() - t0 > o.timeout then
+			if alive(pid, identity) then awesome.kill(pid, 9) end
+			fin(false); return
+		end
 		-- gone without an exit report: judge by the output file
-		if not alive(pid) then gears.timer.start_new(0.5, function() fin(o.check and o.check() or false); return false end) end
+		if not alive(pid, identity) then
+			poll:stop()
+			gears.timer.start_new(0.5, function() fin(o.check and o.check() or false); return false end)
+		end
 	end })
 	return pid
 end
@@ -919,7 +1149,7 @@ local function finish_card(file, info, secs, thumb)
 	local img = thumb and gears.surface.load_uncached_silently(thumb, false) or nil
 	ui.card({ col = REC, icon = "\u{f03d}", app = "vido", title = info.raw and "Recording saved (raw)" or "Recording saved",
 		body = sp(C.text, info.w .. " × " .. info.h) .. sp(C.muted, " · " .. mmss(secs) .. " · " .. info.what .. " · " .. human(fsize(file))) .. "\n"
-			.. sp(C.muted, "→ " .. xesc(tilde((file:match("^(.*)/") or file))) .. " · copied as a file"),
+			.. sp(C.muted, "→ " .. xesc(tilde((file:match("^(.*)/") or file))) .. (info.copied and " · copied as a file" or "")),
 		right = os.date("%H:%M"), img = img or nil })
 end
 local function notify_fail(why)
@@ -935,22 +1165,27 @@ local CRF = {
 	av1 = { max = 20, high = 26, balanced = 34, small = 42 },
 }
 local ABR = { max = 192, high = 160, balanced = 128, small = 96 }
-local function encode_args(rec, secs, file)
-	local a = { "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", rec.cap }
+local function background_ffmpeg(input)
+	return { "nice", "-n", "5", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-filter_threads", "2", "-filter_complex_threads", "2", "-threads", "2", "-i", input }
+end
+local function gif_filter(rec)
+	local fps = math.min(rec.fps or 15, 15)
+	local chain = video_filters.output_graph(rec.w, rec.h, rec.fmt, rec.scale, rec.filters)
+	return "fps=" .. fps .. "," .. (chain ~= "" and chain .. "," or "")
+end
+local function encode_args(rec, secs, file, palette)
+	local a = background_ffmpeg(rec.cap)
 	local function add(...) for _, v in ipairs({ ... }) do a[#a + 1] = v end end
-	local sc = rec.scale or 0
 	if rec.fmt == "gif" then
-		local fps = math.min(rec.fps or 15, 15)
-		local size = (sc > 0 and sc < rec.h) and ("scale=-2:" .. sc .. ":flags=lanczos,")
-			or (rec.w > 960 and "scale=960:-2:flags=lanczos," or "")
-		local colors = rec.quality == "small" and 64 or rec.quality == "balanced" and 128 or 256
-		add("-vf", "fps=" .. fps .. "," .. size .. "split[a][b];[a]palettegen=max_colors=" .. colors
-			.. ":stats_mode=diff[p];[b][p]paletteuse=dither=" .. (rec.quality == "small" and "bayer:bayer_scale=4" or "sierra2_4a"))
+		add("-i", palette, "-filter_complex", "[0:v]" .. gif_filter(rec) .. "null[v];[v][1:v]paletteuse=dither="
+			.. (rec.quality == "small" and "bayer:bayer_scale=4" or "sierra2_4a"))
 		add("-progress", "pipe:1", "-nostats", file)
 		return a
 	end
 	add("-map", "0")
-	if sc > 0 and sc < rec.h then add("-vf", "scale=-2:" .. sc .. ":flags=lanczos") end
+	local chain = video_filters.output_graph(rec.w, rec.h, rec.fmt, rec.scale, rec.filters)
+	if chain ~= "" then add("-vf", chain) end
 	local c, q = rec.codec, rec.quality
 	local abr = ABR[q] or 128
 	local vb
@@ -961,10 +1196,11 @@ local function encode_args(rec, secs, file)
 	local crf = tostring(CRF[c][q])
 	local rate = vb and { "-b:v", vb .. "k", "-maxrate", math.floor(vb * 1.4) .. "k", "-bufsize", (vb * 2) .. "k" } or nil
 	if c == "h264" then
-		add("-c:v", "libx264", "-preset", q == "small" and "slow" or "medium", "-pix_fmt", "yuv420p")
+		local preset = q == "small" and "slow" or q == "balanced" and not rate and "veryfast" or "medium"
+		add("-c:v", "libx264", "-preset", preset, "-pix_fmt", "yuv420p")
 		if rate then add(table.unpack(rate)) else add("-crf", crf) end
 	elseif c == "h265" then
-		add("-c:v", "libx265", "-preset", "fast", "-pix_fmt", "yuv420p", "-x265-params", "log-level=error")
+		add("-c:v", "libx265", "-preset", "fast", "-pix_fmt", "yuv420p", "-x265-params", "log-level=error:pools=4:frame-threads=2")
 		if rec.fmt == "mp4" then add("-tag:v", "hvc1") end
 		if rate then add(table.unpack(rate)) else add("-crf", crf) end
 	elseif c == "vp9" then
@@ -978,88 +1214,148 @@ local function encode_args(rec, secs, file)
 		add("-c:a", rec.fmt == "webm" and "libopus" or "aac", "-b:a", abr .. "k")
 	end
 	if rec.fmt == "mp4" then add("-movflags", "+faststart") end
-	add("-progress", "pipe:1", "-nostats", file)
+	add("-threads", "4", "-progress", "pipe:1", "-nostats", file)
 	return a
 end
 
--- the capture's done (ffmpeg left): encode, then the card / badge / clipboard
-local function finished(rec)
-	hide_edges()
-	stm.lock(false)
-	forget_run()
-	if R == rec then R = nil end
-	local secs = math.max(1, os.time() - rec.wall0)
-	if fsize(rec.cap) < 2048 then
-		os.remove(rec.cap)
-		badge_set("err"); play("error")
-		notify_fail((rec.err and rec.err.s ~= "" and rec.err.s) or "ffmpeg wrote nothing")
-		return
-	end
+-- Process one saved capture at a time, including its thumbnail.
+local latest, encoding, encode_queue
+encode_queue = {}
+local function process_capture(rec, complete)
+	local secs = rec.seconds
 	local dir = (rec.dir or cfg.dir):gsub("/+$", "")
 	gears.filesystem.make_directories(dir)
 	local file = dir .. "/" .. rec.base .. "." .. rec.fmt
 	local sc = rec.scale or 0
 	local oh = (sc > 0 and sc < rec.h) and sc or rec.h
-	local ow = oh == rec.h and rec.w or math.floor(rec.w * oh / rec.h / 2) * 2
+	local ow = oh == rec.h and rec.w or math.floor(rec.w * oh / rec.h / 2 + 0.5) * 2
+	if rec.fmt == "gif" and oh == rec.h and ow > 960 then
+		ow, oh = 960, math.floor(rec.h * 960 / rec.w / 2 + 0.5) * 2
+	end
 	local info = { w = ow, h = oh, what = rec.fmt == "gif" and "gif" or (rec.fmt .. " · " .. CODEC_NAME[rec.codec]) }
-	local thumb = CACHE .. "vido_thumb.png"
+	local thumb, palette = rec.cap .. ".png", rec.cap .. ".palette.png"
 	local function done(path)
-		os.remove(thumb)
-		job({ "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", "0.3", "-i", info.raw and path or rec.cap,
-			"-frames:v", "1", "-vf", "scale='min(320,iw)':-2", thumb }, { timeout = 10, done = function()
+		local thumbnail = background_ffmpeg(path)
+		for _, arg in ipairs({ "-frames:v", "1", "-vf", "scale='min(320,iw)':-2", "-threads", "1", thumb }) do
+			thumbnail[#thumbnail + 1] = arg
+		end
+		local function saved()
 			if path ~= rec.cap then os.remove(rec.cap) end
 			-- the file onto the clipboard, as a file (chats / file managers paste it)
-			local uf = io.open(CACHE .. "vido_uri", "w")
-			if uf then
-				uf:write("file://" .. path:gsub("[^%w%-%._~/]", function(c) return string.format("%%%02X", c:byte()) end))
-				uf:close()
-				local ok, ui = pcall(require, "configuration.clip_ui")
-				if ok and ui.hush then ui.hush(3) end
-				awful.spawn({ "xclip", "-selection", "clipboard", "-t", "text/uri-list", "-i", CACHE .. "vido_uri" }, false)
+			if latest == rec then
+				local uri = "file://" .. path:gsub("[^%w%-%._~/]", function(c) return string.format("%%%02X", c:byte()) end)
+				local clipboard = rec.cap .. ".uri"
+				local uf = rec.copy_file ~= false and io.open(clipboard, "w")
+				if uf then
+					local ok, ui = pcall(require, "configuration.clip_ui")
+					if ok and ui.hush then ui.hush(3) end
+					uf:write(uri .. "\n")
+					uf:close()
+					info.copied = type(awful.spawn({ "sh", "-c",
+						'xclip -selection clipboard -t text/uri-list -i "$1"; rm -- "$1"', "vido", clipboard }, false)) == "number"
+				end
+				badge_set(info.raw and "raw" or "done", { file = path, dur = mmss(secs) })
+				play("screenshot")
 			end
-			badge_set(info.raw and "raw" or "done", { file = path, dur = mmss(secs) })
-			play("screenshot")
-			finish_card(path, info, secs, fsize(thumb) > 0 and thumb or nil)
-		end })
+			if rec.notify_saved ~= false then finish_card(path, info, secs, fsize(thumb) > 0 and thumb or nil) end
+			os.remove(thumb)
+			complete()
+		end
+		if rec.notify_saved == false then saved()
+		else job(thumbnail, { timeout = 10, done = saved }) end
 	end
 	-- the encode failed: keep what was captured rather than lose it
 	local function keep_raw(why)
 		local raw = dir .. "/" .. rec.base .. ".mkv"
-		os.rename(rec.cap, raw)
+		if not os.rename(rec.cap, raw) then raw = rec.cap end
 		info.raw, info.w, info.h, info.what = true, rec.w, rec.h, "mkv · raw"
 		notify_fail((why or "the encode failed") .. " · kept the raw capture")
 		done(raw)
 	end
 	local copy = rec.fmt ~= "gif" and rec.fmt ~= "webm" and rec.codec == "h264" and rec.quality == "max"
-		and (rec.limit or 0) == 0 and sc == 0
+		and (rec.limit or 0) == 0 and sc == 0 and video_filters.graph(rec.filters) == ""
 	local err = { s = "" }
-	local args
+	local args = encode_args(rec, secs, file, palette)
 	if copy then -- nothing to change: just into the container
-		args = { "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", rec.cap, "-map", "0", "-c", "copy" }
+		if rec.fmt == "mkv" and os.rename(rec.cap, file) then
+			if latest == rec then badge_set("enc", { what = "saving" }) end
+			done(file)
+			return
+		end
+		args = background_ffmpeg(rec.cap)
+		for _, arg in ipairs({ "-map", "0", "-c", "copy" }) do args[#args + 1] = arg end
 		if rec.fmt == "mp4" then args[#args + 1] = "-movflags"; args[#args + 1] = "+faststart" end
 		args[#args + 1] = file
-		badge_set("enc", { pct = nil, what = "saving" })
+		if latest == rec then badge_set("enc", { what = "saving" }) end
 	else
-		args = encode_args(rec, secs, file)
-		badge_set("enc", { pct = 0, what = rec.fmt == "gif" and "gif" or CODEC_NAME[rec.codec] })
+		if latest == rec then badge_set("enc", { pct = 0, what = rec.fmt == "gif" and "gif" or CODEC_NAME[rec.codec] }) end
 	end
-	job(args, {
-		total = secs, err = err,
-		progress = function(pct) B.pct = pct end,
-		check = function() return fsize(file) > 2048 end,
-		timeout = math.max(120, secs * 30), -- (av1 is slow, but never forever)
-		done = function(ok)
-			B.pct = nil
-			if ok and fsize(file) > 2048 then done(file)
-			else os.remove(file); keep_raw(err.s ~= "" and err.s:match("[^\n]+") or nil) end
-		end,
-	})
+	local function encode()
+		job(args, {
+			total = secs, err = err,
+			progress = function(pct) if latest == rec then B.pct = pct end end,
+			check = function() return fsize(file) > 0 end,
+			timeout = math.max(120, secs * 30),
+			done = function(ok)
+				os.remove(palette)
+				if latest == rec then B.pct = nil end
+				if ok and fsize(file) > 0 then done(file)
+				else os.remove(file); keep_raw(err.s:match("[^\n]+")) end
+			end,
+		})
+	end
+	if rec.fmt == "gif" then
+		-- Two passes keep paletteuse from buffering every frame while palettegen runs.
+		local colors = rec.quality == "small" and 64 or rec.quality == "balanced" and 128 or 256
+		local generate = background_ffmpeg(rec.cap)
+		for _, arg in ipairs({ "-vf", gif_filter(rec) .. "palettegen=max_colors=" .. colors .. ":stats_mode=diff",
+			"-frames:v", "1", "-threads", "1", palette }) do generate[#generate + 1] = arg end
+		job(generate, { err = err, timeout = math.max(60, secs * 10), check = function() return fsize(palette) > 0 end,
+			done = function(ok)
+				if ok and fsize(palette) > 0 then encode()
+				else os.remove(palette); keep_raw(err.s:match("[^\n]+")) end
+			end })
+	else encode() end
+end
+local function process_next()
+	if encoding or #encode_queue == 0 then return end
+	encoding = true
+	process_capture(table.remove(encode_queue, 1), function()
+		encoding = false
+		process_next()
+	end)
+end
+
+local function finished(rec)
+	if R ~= rec then return end
+	hide_edges()
+	stm.lock(false)
+	forget_run()
+	R = nil
+	if rec.cancelled then
+		local ok, err, code = os.remove(rec.cap)
+		if ok or code == 2 then badge_set("cancelled")
+		else badge_set("err"); notify_fail(err or "could not discard the temporary capture") end
+		return
+	end
+	local size = fsize(rec.cap)
+	if size == 0 or (size < 2048 and (rec.frames or 0) == 0) then
+		os.remove(rec.cap)
+		badge_set("err"); play("error")
+		notify_fail((rec.err and rec.err.s ~= "" and rec.err.s) or "ffmpeg wrote nothing")
+		return
+	end
+	rec.seconds = math.max(1, rec.frames and rec.frames / rec.fps
+		or rec.started and now() - rec.started or os.time() - rec.wall0)
+	encode_queue[#encode_queue + 1] = rec
+	if encoding then badge_set("enc", { what = "queued" }) end
+	process_next()
 end
 
 local function watch(rec)
 	rec.poll = gears.timer({ timeout = 0.5, autostart = true, callback = function()
 		if R ~= rec then rec.poll:stop(); return end
-		if not alive(rec.pid) then rec.poll:stop(); finished(rec) end
+		if not alive(rec.pid, rec.identity) then rec.poll:stop(); finished(rec) end
 	end })
 end
 
@@ -1070,7 +1366,9 @@ start_rec = function(sel)
 	if not sel and S then
 		if S.mode ~= "edit" then return end
 		S.rec_sel = even(S.sel)
-		stm.lock(true) -- (now: everything sensitive re-renders hidden before the first frame)
+		S.rec_sel.screen, S.rec_sel.label = ov.screen, S.label
+		S.preview:close()
+		if cfg.streamer then stm.lock(true) end -- (now: everything sensitive re-renders hidden before the first frame)
 		hide_edges()
 		if cfg.delay > 0 then
 			S.mode, S.count_end, S.count_total = "count", now() + cfg.delay, cfg.delay
@@ -1085,53 +1383,79 @@ start_rec = function(sel)
 		return
 	end
 	if not sel then return end
-	local scr = awful.screen.focused()
+	local lock = package.loaded["configuration.lock"]
+	if lock and lock.locked then stm.lock(false); return end
+	local scr = sel.screen or awful.screen.focused()
+	if not scr.valid then stm.lock(false); return end
 	local g = scr.geometry
-	local base = os.date("%Y-%m-%d_%H-%M-%S")
+	local base = os.date("%Y-%m-%d_%H-%M-%S") .. string.format("-%06d", GLib.get_real_time() % 1000000)
+	if cfg.name == "date_region" then base = base .. "_" .. (sel.label or "region"):lower():gsub("[^%w%-]+", "-"):sub(1, 48) end
 	local gif = cfg.format == "gif"
 	local cap = CACHE .. "vido_" .. base .. ".mkv"
 	local fps = gif and math.min(cfg.fps, 15) or cfg.fps
+	-- x11grab queues uncompressed frames. Keep enough headroom for a brief scheduling
+	-- delay without letting encoder backpressure retain hundreds of desktop images.
+	local queue_size = math.max(2, math.min(8, math.floor(48 * 1024 * 1024 / (sel.w * sel.h * 4))))
+	local pixels_per_second = sel.w * sel.h * fps
+	local capture_threads = pixels_per_second <= 80e6 and "1" or pixels_per_second <= 155e6 and "2" or "4"
 	local args = { "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-		"-thread_queue_size", "512", "-f", "x11grab", "-framerate", tostring(fps), "-draw_mouse", cfg.cursor and "1" or "0",
-		"-video_size", sel.w .. "x" .. sel.h, "-i", string.format("%s+%d,%d", DISPLAY, g.x + sel.x, g.y + sel.y) }
+		"-filter_threads", "2", "-filter_complex_threads", "2" }
 	local audio = gif and "none" or cfg.audio
 	local srcs = {}
 	if audio == "mic" or audio == "both" then srcs[#srcs + 1] = "default" end
 	if audio == "system" or audio == "both" then srcs[#srcs + 1] = "@DEFAULT_MONITOR@" end
+	-- Open audio first so Pulse reconnects and source negotiation cannot stall a live X11 input.
 	for _, s in ipairs(srcs) do
-		for _, a in ipairs({ "-thread_queue_size", "512", "-f", "pulse", "-i", s }) do args[#args + 1] = a end
+		for _, a in ipairs({ "-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "32", "-f", "pulse",
+			"-fragment_size", "9600", "-i", s }) do
+			args[#args + 1] = a
+		end
 	end
-	local tail = { "-map", "0:v" }
+	for _, a in ipairs({ "-probesize", "32", "-analyzeduration", "0",
+		"-thread_queue_size", tostring(queue_size), "-f", "x11grab", "-framerate", tostring(fps),
+		"-draw_mouse", cfg.cursor and "1" or "0", "-video_size", sel.w .. "x" .. sel.h,
+		"-i", string.format("%s+%d,%d", DISPLAY, g.x + sel.x, g.y + sel.y) }) do
+		args[#args + 1] = a
+	end
+	local tail = { "-map", #srcs .. ":v" }
 	if #srcs == 2 then
-		for _, a in ipairs({ "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest[a]", "-map", "[a]" }) do tail[#tail + 1] = a end
+		for _, a in ipairs({ "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest[a]", "-map", "[a]" }) do tail[#tail + 1] = a end
 	elseif #srcs == 1 then
-		tail[#tail + 1] = "-map"; tail[#tail + 1] = "1:a"
+		tail[#tail + 1] = "-map"; tail[#tail + 1] = "0:a"
 	end
-	for _, a in ipairs({ "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-threads", "4" }) do
+	for _, a in ipairs({ "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-threads", capture_threads }) do
 		tail[#tail + 1] = a
 	end
 	if #srcs > 0 then for _, a in ipairs({ "-c:a", "aac", "-b:a", "192k" }) do tail[#tail + 1] = a end end
-	tail[#tail + 1] = cap
+	for _, a in ipairs({ "-stats_period", "0.25", "-progress", "pipe:1", "-nostats", cap }) do tail[#tail + 1] = a end
 	for _, a in ipairs(tail) do args[#args + 1] = a end
 	local rec = {
 		cap = cap, base = base, dir = cfg.dir, w = sel.w, h = sel.h, x = sel.x, y = sel.y, wall0 = os.time(),
+		screen_x = g.x, screen_y = g.y, started = now(),
 		fmt = cfg.format, codec = cfg.codec, quality = cfg.quality, scale = cfg.scale, limit = gif and 0 or cfg.limit,
-		fps = fps, audio = #srcs > 0 and audio or "none", err = { s = "" },
+		fps = fps, audio = #srcs > 0 and audio or "none", err = { s = "" }, streamer = cfg.streamer,
+		filters = cfg.filters, outline = cfg.outline, copy_file = cfg.copy_file, notify_saved = cfg.notify_saved,
 	}
-	stm.lock(true)
+	if cfg.streamer then stm.lock(true) end
 	local pid = awful.spawn.with_line_callback(args, {
+		stdout = function(line)
+			local frames = tonumber(line:match("^frame=%s*(%d+)"))
+			if frames then rec.frames = frames end
+		end,
 		stderr = function(line) if #rec.err.s < 600 then rec.err.s = rec.err.s .. line .. "\n" end end,
 		exit = function() if R == rec then if rec.poll then rec.poll:stop() end; finished(rec) end end,
 	})
 	if type(pid) ~= "number" then
 		stm.lock(false)
+		badge_set("err")
 		play("error")
+		notify_fail(tostring(pid or "could not start FFmpeg"))
 		return
 	end
-	rec.pid = pid
-	R = rec
+	rec.pid, rec.identity = pid, ffmpeg_start(pid)
+	R, latest = rec, rec
 	save_run()
-	show_edges(scr, sel)
+	if rec.outline then show_edges(scr, sel) end
 	badge_set("rec")
 	play("toggle_on")
 	watch(rec)
@@ -1140,14 +1464,47 @@ end
 -- ── the public bits ──
 function M.stop()
 	if not R or R.stopping then return end
-	R.stopping = true
-	awesome.kill(R.pid, 2) -- SIGINT: ffmpeg finishes the file properly
+	local rec = R
+	rec.stopping = true
 	hide_edges()
 	play("pause")
 	badge_set("enc", { pct = nil, what = "saving" })
-	-- (a stuck ffmpeg gets the hard way after a while)
-	local pid = R.pid
-	gears.timer.start_new(8, function() if alive(pid) then awesome.kill(pid, 9) end; return false end)
+	-- A header can exist before x264 writes any frames, especially while audio initializes.
+	-- Give a quick stop time to capture a frame before interrupting the muxer.
+	local t0 = now()
+	local function interrupt()
+		if R ~= rec then return false end
+		if now() - t0 < 3 and (rec.frames or 0) == 0
+			and (rec.started or fsize(rec.cap) < 2048) then return true end
+		if not alive(rec.pid, rec.identity) then return false end
+		awesome.kill(rec.pid, 2) -- SIGINT: ffmpeg finishes the file properly
+		local pid = rec.pid
+		-- (a stuck ffmpeg gets the hard way after a while)
+		gears.timer.start_new(8, function()
+			if R == rec and alive(pid, rec.identity) then awesome.kill(pid, 9) end
+			return false
+		end)
+		return false
+	end
+	if interrupt() then gears.timer.start_new(0.1, interrupt) end
+end
+local function discard_capture(rec)
+	if not alive(rec.pid, rec.identity) then finished(rec); return end
+	awesome.kill(rec.pid, 2)
+	gears.timer.start_new(3, function()
+		if R == rec and alive(rec.pid, rec.identity) then awesome.kill(rec.pid, 9) end
+		return false
+	end)
+end
+function M.cancel()
+	if not R or R.stopping then return end
+	local rec = R
+	rec.stopping, rec.cancelled = true, true
+	save_run()
+	hide_edges()
+	badge_set("cancel")
+	play("dismiss")
+	discard_capture(rec)
 end
 function M.recording() return R ~= nil end
 
@@ -1176,7 +1533,9 @@ function M.start()
 		end
 	end
 	local m = mouse.coords()
-	S = { g = g, wins = wins, mode = "select", t0 = now(), mx = m.x - g.x, my = m.y - g.y, hov = {} }
+	S = { g = g, wins = wins, mode = "select", t0 = now(), mx = m.x - g.x, my = m.y - g.y, hov = {},
+		effects = video_filters.decode(cfg.filters), fx_tab = "add", fx_index = 1,
+		preview = preview_capture.capture(g, dirty) }
 	S.hover = window_at(S.mx, S.my)
 	ov.screen = scr
 	ov.x, ov.y, ov.width, ov.height = g.x, g.y, g.width, g.height
@@ -1189,7 +1548,7 @@ function M.start()
 	mousegrabber.run(on_mouse, "crosshair")
 	keygrab = awful.keygrabber.run(on_key)
 end
--- Mod4+Shift+R / the tray tile: start choosing, or stop what's recording
+-- Print Screen, Mod4+Shift+R, or the tray tile: start choosing or stop recording
 function M.toggle()
 	if R then M.stop() elseif S then close() else M.start() end
 end
@@ -1199,13 +1558,25 @@ M.close = function() close() end
 do
 	local f = loadfile(RUN_FILE)
 	local ok, t = pcall(f or function() end)
-	if ok and type(t) == "table" and t.pid and alive(t.pid) then
-		R = t
+	if ok and type(t) == "table" and t.pid and (t.cancelled or alive(t.pid, t.identity)) then
+		R, latest = t, t
 		R.err = { s = "" }
-		stm.lock(true)
+		if t.streamer ~= false then stm.lock(true) end
 		gears.timer.delayed_call(function()
+			if R ~= t then return end
+			if t.cancelled then
+				t.stopping = true
+				badge_set("cancel")
+				watch(t)
+				discard_capture(t)
+				return
+			end
 			local scr = awful.screen.focused()
-			show_edges(scr, { x = t.x, y = t.y, w = t.w, h = t.h })
+			for candidate in screen do
+				local g = candidate.geometry
+				if g.x == t.screen_x and g.y == t.screen_y then scr = candidate; break end
+			end
+			if t.outline ~= false then show_edges(scr, { x = t.x, y = t.y, w = t.w, h = t.h }) end
 			badge_set("rec")
 			watch(R)
 		end)
@@ -1215,7 +1586,8 @@ do
 end
 -- awesome quitting for good (not a restart): finish the file first
 awesome.connect_signal("exit", function(restarting)
-	if R and not restarting then awesome.kill(R.pid, 2) end
+	if S then S.preview:close() end
+	if R and not restarting and alive(R.pid, R.identity) then awesome.kill(R.pid, 2) end
 end)
 
 M._state = function() return S, R, B end -- (testing)

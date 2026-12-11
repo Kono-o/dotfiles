@@ -87,9 +87,9 @@ end
 
 -- shared neutrals: every ─ rule, and the darker shade for dividers / empty marks
 M.RULE, M.TRACK = "#3a4252", "#262c38"
--- destructive actions (kill / terminate / close): a bright rosy red — clearly "danger",
--- but in the same pastel-bright family as the rest instead of a raw #ff0000
-M.KILL = "#ff5470"
+-- Vido's recording red also marks mute, urgency and destructive actions.
+M.RED = "#ff1f3d"
+M.KILL = M.RED
 -- pin / unpin: same treatment as kill, in a hot pink
 M.PIN = "#ff7acb"
 

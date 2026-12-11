@@ -251,6 +251,7 @@ return function(s)
 		layout = wibox.layout.fixed.horizontal,
 	}), 4)
 	require("configuration.workspace_card")(s, s.myspaces)
+	local aiwidget = require("configuration.ai_credits")()
 
 	local bar_width = s.geometry.width - (BAR_GAP_SIDE * 2)
 	s.mywibox = wibox({
@@ -287,7 +288,7 @@ return function(s)
 			{ -- Right: info
 				comp.nowplaying, sep(),
 				comp.interactive(comp.syswidget), sep(),
-				comp.interactive(comp.diskwidget), sep(),
+				comp.interactive(comp.diskwidget), aiwidget, sep(),
 				comp.interactive(comp.netwidget), sep(),
 				comp.volgroup, sep(),
 				comp.systray,

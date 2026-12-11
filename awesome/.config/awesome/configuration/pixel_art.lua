@@ -123,6 +123,11 @@ local ART = {
 ART.snow = ART.rain
 local SUN, SUN_CORE, CLOUD_TOP, CLOUD_BOT = "#ffdc87", "#ffeab5", "#f2f5fb", "#9fa2ce"
 local DROP, BOLT, FLAKE, FOG = "#7be6ff", "#ffdc87", "#f2f5fb", "#9fa2ce"
+local sun_rows, cloud_rows = {}, {}
+for y = 0, H - 1 do
+	sun_rows[y] = lerp(SUN_CORE, SUN, y / 8)
+	cloud_rows[y] = lerp(CLOUD_TOP, CLOUD_BOT, y / 9)
+end
 
 function M.weather(px)
 	local w = wibox.widget.base.make_widget()
@@ -142,11 +147,11 @@ function M.weather(px)
 			elseif c == "z" then
 				col = BOLT
 				a = (math.floor(t * 6) % 7 < 2) and 1 or 0.35 -- flickers
-			elseif kind == "sun" then col = lerp(SUN_CORE, SUN, y / 8)
+			elseif kind == "sun" then col = sun_rows[y]
 			elseif kind == "fog" then
 				col, x = FOG, x + math.floor(math.sin(t * 1.3 + y) * 1.2 + 0.5)
 				a = 0.55 + 0.35 * math.sin(t * 2 + y)
-			else col = lerp(CLOUD_TOP, CLOUD_BOT, y / 9) end
+			else col = cloud_rows[y] end
 			px_list[#px_list + 1] = { x, y, col, a }
 		end
 		-- rain / snow fall under the cloud (rows 6–10), looping

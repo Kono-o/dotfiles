@@ -1,6 +1,7 @@
+/media/kono/HDD/3d/projects/map.blend
+/media/kono/HDD/3d/projects/konquer.blend
 /media/kono/HDD/dev/hand/magimountain.blend
 /media/kono/HDD/dev/hand/hand.blend
-/media/kono/HDD/3d/projects/konquer.blend
 /media/kono/HDD/3d/projects/SHADER.blend
 /media/kono/HDD/3d/projects/dhruv.blend
 /media/kono/HDD/3d/projects/factory.blend

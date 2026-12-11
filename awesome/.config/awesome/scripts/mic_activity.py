@@ -5,13 +5,19 @@
 # room noise level 0..1 on a dB scale) for the meter in the volume window. SENS_FILE holds either "ratio R" (saved
 # setting) or "pos P" (the UI asking for the threshold to sit at meter position P).
 import sys, array, math, collections, os
+try:
+    from audioop import rms as pcm_rms
+except ImportError:  # Python 3.13 removed audioop.
+    def pcm_rms(data, _):
+        samples = array.array("h", data)
+        return int(math.sqrt(sum(x * x for x in samples) / len(samples)))
 
 CHUNK = 400      # 50 ms of samples
 WINDOW = 60      # background level = low percentile of the last 3 s of chunk levels
 ON_CHUNKS = 2    # loud chunks in a row needed to light up (ignores clicks)
 HOLD = 6         # quiet chunks before going dark again (≈300 ms)
 RATIO, OFFSET = 1.8, 150
-SENS_FILE = os.path.expanduser("~/.cache/awesome/mic_sensitivity")
+SENS_FILE = os.path.join(os.getenv("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "awesome", "mic_sensitivity")
 RATIO_MIN, RATIO_MAX = 1.05, 40.0  # just above the room noise … the top of the meter
 sens_mtime = None
 def to_meter(rms):  # -60 dBFS .. -6 dBFS → 0..1
@@ -50,6 +56,7 @@ def check_sens_file(floor):
 chunk_no = 0
 floor = None
 last_thr = None  # keep reporting the previous threshold while re-measuring the room
+last_silence = None
 
 recent = collections.deque(maxlen=WINDOW)
 speaking, loud_run, quiet_run = False, 0, 0
@@ -58,21 +65,30 @@ while True:
     data = inp.read(CHUNK * 2)
     if not data or len(data) < 2:
         break
-    a = array.array("h")
-    a.frombytes(data[: len(data) // 2 * 2])
-    rms = math.sqrt(sum(x * x for x in a) / len(a))
+    if len(data) % 2:
+        data = data[:-1]
+    if sys.byteorder != "little":
+        samples = array.array("h", data)
+        samples.byteswap()
+        data = samples.tobytes()
+    rms = pcm_rms(data, 2)
     chunk_no += 1
     if chunk_no % 4 == 1:  # 5× a second: picks up drags on the meter quickly
         RATIO = check_sens_file(floor)
     if rms < 1:  # exact digital silence = muted: forget the old room level and start fresh
         recent.clear()
+        floor = None
         if chunk_no % 2 == 0:
             thr = to_meter(last_thr) if last_thr is not None else 0.65
-            print("L 0 %.3f %.3f 0" % (thr, RATIO), flush=True)
+            line = "L 0 %.3f %.3f 0" % (thr, RATIO)
+            if line != last_silence:
+                print(line, flush=True)
+                last_silence = line
         if speaking:
             speaking = False
             print("0", flush=True)
         continue
+    last_silence = None
     recent.append(rms)
     if len(recent) < 10:  # half a second of warm-up after start/unmute before judging
         if chunk_no % 2 == 0:  # ...but keep the meter live meanwhile

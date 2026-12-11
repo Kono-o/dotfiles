@@ -32,6 +32,8 @@ local DIGITS = {
 	[":"] = { "0", "1", "0", "0", "0", "1", "0" },
 }
 local TOP, BOTTOM = lerp(C.bright, C.lavender, 0.15), lerp(C.lavender, C.accent, 0.8)
+local ROW_COLORS = {}
+for y = 0, 6 do ROW_COLORS[y] = lerp(TOP, BOTTOM, y / 6) end
 local POP = "#ffd36b"
 local COLS = 25 -- HH:MM = 5 + 1 + 5 + 1 + 1 + 1 + 5 + 1 + 5
 
@@ -43,6 +45,7 @@ return function(px, opts)
 	w.changed, w.sweep_t = {}, nil
 	local bar_h = opts.seconds and math.max(2, math.floor(px / 4)) or 0
 	local bar_gap = opts.seconds and math.max(3, math.floor(px / 2)) or 0
+	local cells, cached_text, cached_colon = {}, nil, nil
 	function w:fit() return COLS * px + 4, 7 * px + 4 + bar_gap + bar_h end
 	function w:glitch(t) for i = 1, 5 do self.changed[i] = t end end
 	function w:sweep(t) self.sweep_t = t end
@@ -63,17 +66,23 @@ return function(px, opts)
 	function w:draw(_, cr)
 		local t = self.t
 		local band = self.sweep_t and ((t - self.sweep_t) / 1.1) or nil
-		local cells, x0, gi = {}, 0, 0
-		for chr in self.text:gmatch(".") do
-			gi = gi + 1
-			local d = DIGITS[chr]
-			if d then
-				for x = 1, #d[1] do
-					for y = 1, 7 do
-						if d[y]:sub(x, x) == "1" and (chr ~= ":" or self.colon) then cells[#cells + 1] = { x0 + x - 1, y - 1, gi } end
+		if cached_text ~= self.text or cached_colon ~= self.colon then
+			cached_text, cached_colon = self.text, self.colon
+			cells = {}
+			local x0, gi = 0, 0
+			for chr in self.text:gmatch(".") do
+				gi = gi + 1
+				local d = DIGITS[chr]
+				if d then
+					if chr ~= ":" or self.colon then
+						for x = 1, #d[1] do
+							for y = 1, 7 do
+								if d[y]:sub(x, x) == "1" then cells[#cells + 1] = { x0 + x - 1, y - 1, gi } end
+							end
+						end
 					end
+					x0 = x0 + #d[1] + 1
 				end
-				x0 = x0 + #d[1] + 1
 			end
 		end
 		local s = px - math.max(1, math.floor(px / 9)) -- pixel size (a hairline gap between pixels)
@@ -81,7 +90,7 @@ return function(px, opts)
 		for _, c in ipairs(cells) do cr:rectangle(c[1] * px + 4, c[2] * px + 4, s, s) end
 		cr:fill()
 		for _, c in ipairs(cells) do
-			local col = lerp(TOP, BOTTOM, c[2] / 6)
+			local col = ROW_COLORS[c[2]]
 			if self.tint then col = lerp(col, self.tint.col, self.tint.k) end
 			local age = self.changed[c[3]] and (t - self.changed[c[3]]) or 9
 			local skip = false

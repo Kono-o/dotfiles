@@ -5,7 +5,7 @@
 --   [░  kitty                  terminal emulator       ░]
 --   …
 --
--- Instant: the app list, icon paths and icon images are all prepared in the
+-- Instant: the app list, icon paths and first icon images are prepared in the
 -- background after startup, the window has a fixed size (no relayout per keystroke) and it
 -- appears at once. Rows are always one line. Each app wears its own colour (app_colors.lua).
 -- Ranking by history: the more (and more recently) you launch something,
@@ -13,7 +13,9 @@
 local awful = require("awful")
 local gears = require("gears")
 local wibox = require("wibox")
-local GLib = require("lgi").GLib
+local lgi = require("lgi")
+local GLib, GdkPixbuf = lgi.GLib, lgi.GdkPixbuf
+local Gdk = lgi.require("Gdk", "3.0")
 local comp = require("configuration.wibox_components")
 local WC = require("configuration.window_colors")
 local app_colors = require("configuration.app_colors")
@@ -34,7 +36,7 @@ local function chars(s)
 	return t
 end
 
--- ── icons: GTK's lookup follows the real icon theme; images are decoded once and kept ──
+-- ── icons: GTK follows the icon theme; only keep a bounded cache of small decoded images ──
 local icon_cache = {}
 local Gtk
 local function icon_path(name)
@@ -52,11 +54,21 @@ local function icon_path(name)
 	icon_cache[name] = path
 	return path or nil
 end
-local surf_cache = {}
+local surf_cache, surf_slot, surf_keys = {}, 0, {}
 local function icon_surface(name)
 	local p = icon_path(name)
 	if not p then return nil end
-	if surf_cache[p] == nil then surf_cache[p] = gears.surface.load_silently(p, false) or false end
+	if surf_cache[p] == nil then
+		local ok, pixbuf = pcall(GdkPixbuf.Pixbuf.new_from_file_at_scale, p, 32, 32, true)
+		local surface
+		if ok and pixbuf then
+			surface = Gdk.cairo_surface_create_from_pixbuf(pixbuf, 1, nil)
+		end
+		surf_slot = surf_slot % 128 + 1
+		local replaced = surf_keys[surf_slot]
+		if replaced then surf_cache[replaced] = nil end
+		surf_keys[surf_slot], surf_cache[p] = p, surface or false
+	end
 	return surf_cache[p] or nil
 end
 
@@ -175,24 +187,23 @@ end
 -- first open never waits on GTK or SVG decoding
 local warm_timer
 local function warm_icons()
-	if warm_timer then warm_timer:stop() end
+	if warm_timer and warm_timer.started then warm_timer:stop() end
 	local k = 0
 	warm_timer = gears.timer({ timeout = 0.03, autostart = true, callback = function()
 		for _ = 1, 6 do
 			k = k + 1
 			local e = apps[k]
 			if not e then warm_timer:stop(); save_cache(); return end
-			icon_surface(e.icon)
+			if k <= 32 then icon_surface(e.icon) else icon_path(e.icon) end
 		end
 	end })
 end
 local function load_apps(done)
 	apps_checked = os.time()
 	local dirs = data_dirs()
-	local quoted = {}
-	for _, d in ipairs(dirs) do quoted[#quoted + 1] = "'" .. d:gsub("'", "") .. "'" end
-	local cmd = "find -L " .. table.concat(quoted, " ") .. " -name '*.desktop' -printf '%h\\t%P\\t%C@\\n' 2>/dev/null"
-	awful.spawn.easy_async_with_shell(cmd, function(out)
+	local args = { "find", "-L", table.unpack(dirs) }
+	for _, arg in ipairs({ "-name", "*.desktop", "-printf", "%H\\t%P\\t%C@\\n" }) do args[#args + 1] = arg end
+	awful.spawn.easy_async(args, function(out)
 		local newest = 0
 		for t in out:gmatch("\t([%d%.]+)\n") do newest = math.max(newest, tonumber(t) or 0) end
 		local stamp = #out .. ":" .. newest
@@ -617,13 +628,14 @@ local GLITCH = { "!", "<", ">", "/", "\\", "=", "+", "*", "^", "?", "#", "%", "&
 --   decode  (0..1): letters resolve left→right out of scrambled ASCII (just selected)
 --   band    (0..1): a bright light band sweeps across the name (selected, every couple of seconds)
 local function lit(name, pos, base, hi, decode, band, band_col, glitch_col)
+	if not decode and not band and (not pos or next(pos) == nil) then return fg(base, esc(name)) end
 	local out, k = {}, 0
 	local cs = chars(name)
 	local bp = band and (band * (#cs + 8) - 4)
 	local front = decode and decode * (#cs + 4)
 	for i, ch in ipairs(cs) do
 		k = k + #ch
-		local m = pos[k - #ch + 1]
+		local m = pos and pos[k - #ch + 1]
 		local col = m and hi or base
 		local glyph = ch
 		if front and i > front and i <= front + 3 and ch ~= " " then -- only a few letters scramble, dimly
@@ -703,12 +715,14 @@ function M.render()
 		end
 		if not e then
 			-- empty slot keeps its height, so the window never resizes
-			r.app, r.box.bg, r.icon.image = nil, nil, nil
+			r.app = nil
+			if r.fill then r.fill, r.box.bg = nil, nil end
+			if r.icon.image then r.icon.image = nil end
 			r.lb:set_markup(""); r.rb:set_markup(""); r.desc:set_markup("")
 			r.tags:set_markup("")
 			r.name:set_markup(i == 1 and n == 0 and fg(C.muted, state.mode == "windows" and "· no windows open ·" or "· no apps match ·") or "")
 			r.box.opacity = 1
-			r.marg.left = 4
+			if r.marg.left ~= 4 then r.marg.left = 4 end
 		else
 			local selected = idx == state.sel
 			local hovered = state.hover == i and not selected
@@ -732,7 +746,8 @@ function M.render()
 			local fl = selected and state.flash and (t - state.flash)
 			local pulse = fl and fl < 0.3 and math.sin(clamp01(fl / 0.3) * math.pi) or 0
 			if pulse > 0 then moving = true end
-			r.box.bg = pulse > 0 and H.lerp_hex(p.fill, "#ffffff", 0.55 * pulse) or p.fill
+			local fill = pulse > 0 and H.lerp_hex(p.fill, "#ffffff", 0.55 * pulse) or p.fill
+			if r.fill ~= fill then r.fill, r.box.bg = fill, fill end
 			-- shading steps ░ ▒ ▓ █ as the row lights up; the selected row's blocks point inward
 			local lvl = sv + hv * 0.45 * (1 - sv)
 			local sh = lvl < 0.2 and "░" or lvl < 0.5 and "▒" or lvl < 0.85 and "▓" or "█"
@@ -740,9 +755,10 @@ function M.render()
 			r.lb:set_markup(fg(p.edge, "<b>[</b>") .. fg(p.shade, arrow_l))
 			r.rb:set_markup(fg(p.shade, arrow_r) .. fg(p.edge, "<b>]</b>"))
 			-- name effects
-			local name = e.name
-			local cs = chars(name)
-			if #cs > NAME_W then name = table.concat(cs, "", 1, NAME_W - 1) .. "…" end
+			if not e.display_name then
+				local cs = chars(e.name)
+				e.display_name = #cs > NAME_W and table.concat(cs, "", 1, NAME_W - 1) .. "…" or e.name
+			end
 			local hi = H.lerp_hex(C.bright, p.text, sv)
 			local decode, band
 			if r.selt then -- (selected: a short, quiet decode, then now and then a faint sweep)
@@ -759,7 +775,7 @@ function M.render()
 					end
 				end
 			end
-			r.name:set_markup("<b>" .. lit(name, e._pos or {}, p.text, hi, decode, band, "#ffffff", T.f.shade) .. "</b>")
+			r.name:set_markup("<b>" .. lit(e.display_name, e._pos, p.text, hi, decode, band, "#ffffff", T.f.shade) .. "</b>")
 			local d = e.client and "" or (e.run and ("run in " .. TERM_NAME .. "'s shell") or (e.generic ~= "" and e.generic or e.comment))
 			if e.client then
 				-- window mode: the title is always shown, and the tags + workspace sit on the right
@@ -777,16 +793,18 @@ function M.render()
 				r.desc:set_markup("")
 			end
 			if e.client then
-				r.icon.image = e.icon_s
+				if r.icon.image ~= e.icon_s then r.icon.image = e.icon_s end
 				r.icon.opacity = (e.mini and 0.25 or 0.55) + 0.3 * hv + (e.mini and 0.75 or 0.45) * sv
 			else
 				r.tags:set_markup("")
-				r.icon.image = e.run and icon_surface("utilities-terminal") or icon_surface(e.icon)
+				local image = e.run and icon_surface("utilities-terminal") or icon_surface(e.icon)
+				if r.icon.image ~= image then r.icon.image = image end
 				r.icon.opacity = 0.55 + 0.3 * hv + 0.45 * sv
 			end
 			-- motion: slide in on entrance (with a little overshoot), nudge right when selected/hovered
 			local en = out_back(enter)
-			r.marg.left = math.max(0, math.floor(4 + (1 - en) * casc_dx(casc) + SLIDE_SEL * sv + SLIDE_HOV * hv * (1 - sv) + 0.5))
+			local left = math.max(0, math.floor(4 + (1 - en) * casc_dx(casc) + SLIDE_SEL * sv + SLIDE_HOV * hv * (1 - sv) + 0.5))
+			if r.marg.left ~= left then r.marg.left = left end
 			r.box.opacity = clamp01(enter * 1.4) * (1 - leave) * (1 - 0.35 * (r.sw.p or 0))
 		end
 	end
@@ -827,8 +845,8 @@ local function gengar_step(dt)
 	G.op = G.op + (G.opt - G.op) * math.min(1, dt * 10)
 	local x = math.max(-SPRITE_PX, math.min(SPRITE_PX, math.floor(G.x + 0.5)))
 	local y = math.max(-SPRITE_PY, math.min(2, math.floor(G.y + 0.5))) -- (the floor stops him sinking)
-	sprite_m.left, sprite_m.right = SPRITE_PX + x, SPRITE_PX - x
-	sprite_m.top, sprite_m.bottom = SPRITE_PY + y, SPRITE_PY - y
+	if sprite_m.left ~= SPRITE_PX + x then sprite_m.left, sprite_m.right = SPRITE_PX + x, SPRITE_PX - x end
+	if sprite_m.top ~= SPRITE_PY + y then sprite_m.top, sprite_m.bottom = SPRITE_PY + y, SPRITE_PY - y end
 	local fl = G.flash and (now() - G.flash) / 0.3
 	sprite.opacity = G.op * ((fl and fl < 1) and (0.55 + 0.45 * math.abs(math.cos(fl * math.pi * 2))) or 1)
 	return math.abs(G.x - G.tx) > 0.3 or math.abs(G.vx) > 2 or math.abs(G.y) > 0.3 or math.abs(G.vy) > 2

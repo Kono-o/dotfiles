@@ -9,9 +9,9 @@
 --
 -- Two panels share the list: history (purple, clips from the last 4 hours of this session)
 -- and pinned (pink, kept for good). A pinned clip that's also recent shows in both.
---   type              search the panel        ⏎ / click         copy it back
+--   type              search the panel        ⏎ / left-click paste · right-click copy
 --   ↑↓ / ctrl+j k n   move                     tab / ← →         switch panel (slides)
---   swipe / ctrl+p / right-click  pin ↔ unpin  del / middle-click   delete
+--   swipe / ctrl+p    pin ↔ unpin             del / middle-click  delete
 --   esc / Mod4+X      close
 -- Whatever doesn't fit in its row (long or multi-line text, images) is shown in full in a
 -- box under the window: the row under the mouse, else the selected one.
@@ -26,6 +26,7 @@ local WC = require("configuration.window_colors")
 local CU = require("configuration.color_util")
 local snd = require("configuration.sound")
 local clip = require("configuration.clipboard")
+local tools = require("configuration.tools")
 local launcher = require("configuration.launcher")
 local swipe = require("configuration.swipe")
 local C, fg, esc, FONT = comp.colors, comp.fg, comp.esc, comp.font
@@ -382,7 +383,7 @@ local function new_row(it, key)
 	})
 	r.box:buttons(gears.table.join(
 		awful.button({}, 2, action(function() M.delete(it, key) end)),
-		awful.button({}, 3, action(function() M.toggle_pin(it, key) end)),
+		awful.button({}, 3, action(function() M.choose(it, key, true) end)),
 		awful.button({}, 4, function() M.move(-1) end),
 		awful.button({}, 5, function() M.move(1) end)))
 	rows[key][it] = r
@@ -987,7 +988,20 @@ switch = function(to)
 	snd.play("tick", 0.03)
 	render(); kick()
 end
-function M.choose(it, key)
+local terminals = {
+	kitty = true, alacritty = true, wezterm = true, ["org.wezfurlong.wezterm"] = true,
+	["gnome-terminal"] = true, ["gnome-terminal-server"] = true, xfce4_terminal = true,
+	["xfce4-terminal"] = true, konsole = true, tilix = true, ghostty = true,
+	["com.mitchellh.ghostty"] = true,
+}
+local function paste_into(target)
+	local lock = package.loaded["configuration.lock"]
+	if not target or not target.valid or client.focus ~= target or state.opening or tools.current()
+		or keygrabber.isrunning() or (lock and lock.locked) then return end
+	local key = terminals[(target.class or ""):lower()] and "ctrl+shift+v" or "ctrl+v"
+	awful.spawn({ "/usr/bin/xdotool", "key", "--clearmodifiers", key }, false)
+end
+function M.choose(it, key, copy_only)
 	key = key or state.col
 	it = it or selected()
 	if not it or state.closing then return end
@@ -995,13 +1009,33 @@ function M.choose(it, key)
 	if r.gone then return end
 	for i, x in ipairs(state.lists[key]) do if x == it then state.sel[key] = i end end
 	state.col = key
-	if not clip.copy(it) then snd.play("error"); r.flash = { t = now(), d = 0.45, col = KILL, k = 0.28 }; kick(); return end
+	local opening = state.opening
+	local target = not copy_only and opening and opening.target
+	local copied, closed
+	local function try_paste()
+		if copied and closed then paste_into(target) end
+	end
+	if not clip.copy(it, target and function(success)
+		copied = success
+		try_paste()
+	end or nil, not copy_only) then
+		snd.play("error")
+		r.flash = { t = now(), d = 0.45, col = KILL, k = 0.28 }
+		kick()
+		return
+	end
 	r.flash = { t = now(), d = 0.3, col = "#ffffff", k = 0.28 }
 	state.closing = now() + 0.06
 	snd.play("click")
 	render(); kick()
-	local opening = state.opening
-	gears.timer.start_new(0.3, function() if state.opening == opening then M.close(true) end; return false end)
+	gears.timer.start_new(0.3, function()
+		if state.opening == opening then
+			M.close(true)
+			closed = true
+			try_paste()
+		end
+		return false
+	end)
 end
 local function failed(r)
 	r.gone, r.exit = nil, nil
@@ -1319,7 +1353,7 @@ end)
 -- ── open / close (instant, like the launcher) ──
 local grabber
 function M.close(chosen)
-	require("configuration.tools").release("clip")
+	tools.release("clip")
 	if not box.visible then return end
 	if not chosen then snd.play("close") end
 	if grabber then awful.keygrabber.stop(grabber); grabber = nil end
@@ -1339,8 +1373,9 @@ function M.open()
 	if box.visible then return end
 	local lock = package.loaded["configuration.lock"]
 	if lock and lock.locked then return end
-	require("configuration.tools").claim("clip", function() M.close() end)
-	state.opening = {}
+	local focused = client.focus
+	tools.claim("clip", function() M.close() end)
+	state.opening = { target = focused }
 	snd.play("open")
 	state.q, state.qt, state.hover, state.closing, state.slide = "", {}, nil, nil, nil
 	state.sel, state.top = { hist = 1, pin = 1 }, { hist = 1, pin = 1 }

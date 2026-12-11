@@ -1,11 +1,12 @@
 [Bookmarks]
 [Recent]
+/media/kono/HDD/magi/
+/media/kono/HDD/3d/projects/
+/home/kono/Pictures/shots/
 /media/kono/HDD/dev/hand/
 /home/kono/Downloads/
-/media/kono/HDD/3d/projects/
 /media/kono/HDD/sync/duruv/
 /media/kono/HDD/
 /media/kono/HDD/3d/assets/uiuxlogo/
 /media/kono/HDD/3d/assets/kono's-asset-lib/
 /media/kono/HDD/3d/projects/amelix-assets/
-/media/kono/HDD/3d/assets/kono's-asset-lib/assets/texture/

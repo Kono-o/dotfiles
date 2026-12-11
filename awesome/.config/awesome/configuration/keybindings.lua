@@ -64,9 +64,9 @@ global_key_bindings = gears.table.join(
     --dashboard.toggle()
     end, {description = "toggle dashboard", group = "launcher"}),
 
+    awful.key({}, "Print", function() require("configuration.vido").toggle() end,
+        { description = "vido (record the screen · again: stop)", group = "launcher" }),
     -- screenshots (configuration/shot.lua): select + draw, or the whole screen at once
-    awful.key({}, "Print", function() require("configuration.shot").start() end,
-        { description = "snap (screenshot: select, draw, copy / save)", group = "launcher" }),
     awful.key({}, "Pause", function() require("configuration.shot").start() end,
         { description = "snap (screenshot: select, draw, copy / save)", group = "launcher" }),
     awful.key({ "Shift" }, "Print", function() require("configuration.shot").full() end,

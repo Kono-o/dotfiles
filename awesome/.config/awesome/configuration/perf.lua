@@ -71,6 +71,14 @@ end
 -- (recomputed only when its layout changes) and compared with the clip in plain Lua.
 -- Nodes that do overlap are drawn exactly as before.
 do
+	local widget = require("wibox.widget.base").widget
+	local set_opacity = widget.set_opacity
+	function widget:set_opacity(value)
+		local changed = self:get_opacity() ~= value
+		set_opacity(self, value)
+		if changed then self:emit_signal("widget::redraw_needed") end
+	end
+
 	local hierarchy = require("wibox.hierarchy")
 	local matrix = require("gears.matrix")
 	local protected_call = require("gears.protected_call")

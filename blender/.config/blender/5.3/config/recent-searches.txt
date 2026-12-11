@@ -1,9 +1,15 @@
-Utilities ▸ Math ▸ Math
-Texture ▸ Noise Texture
 Texture ▸ White Noise Texture
-Color ▸ Mix Color
 Texture ▸ Voronoi Texture
 Input ▸ Geometry ▸ Position
-Input ▸ Constant ▸ Value
 Displacement ▸ Bump
+Texture ▸ Image Texture
+Texture ▸ Noise Texture
+Utilities ▸ Vector ▸ Vector Math
+Color ▸ Mix Color
 Color ▸ Color Ramp
+Texture ▸ Checker Texture
+Input ▸ Constant ▸ Vector
+Utilities ▸ Vector ▸ Combine XYZ
+Utilities ▸ Math ▸ Math
+Input ▸ Constant ▸ Value
+Utilities ▸ Math ▸ Map Range

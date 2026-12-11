@@ -20,7 +20,7 @@
 --   clip.remove(item) / clip.clear()   (clear keeps pinned ones)
 --   clip.wipe(kind)   "history" | "pinned" | "secrets" | "hour" (older than an hour) | "all"
 --   clip.sensitive(text) → why it looks secret ("password", "api key", …) or nil
---   clip.listeners    functions called as f(event, item): "add" | "move" | "remove" | "pin" | "clear" | "expire" | "choose"
+--   clip.listeners    functions called as f(event, item): "add" | "move" | "remove" | "pin" | "clear" | "expire" | "choose" | "paste"
 local gears = require("gears")
 local lgi = require("lgi")
 local Gtk = lgi.require("Gtk", "3.0")
@@ -300,7 +300,7 @@ end
 
 -- ── actions ──
 -- xclip keeps serving the selection by itself (survives an awesome restart)
-function M.copy(it)
+function M.copy(it, complete, silent)
 	if locked() then return false end
 	local cmd, tmp
 	if it.kind == "text" then
@@ -316,8 +316,9 @@ function M.copy(it)
 	else
 		return false
 	end
-	local pid = awesome.spawn(cmd, false, false, false, false, function()
+	local pid = awesome.spawn(cmd, false, false, false, false, function(reason, code)
 		if tmp then os.remove(tmp) end
+		if complete then complete(reason == "exit" and code == 0) end
 	end)
 	if type(pid) ~= "number" then
 		if tmp then os.remove(tmp) end
@@ -328,7 +329,7 @@ function M.copy(it)
 	table.insert(M.items, 1, it)
 	trim()
 	M.expected = { kind = it.kind, text = it.text, until_time = GLib.get_monotonic_time() + 1000000 }
-	changed("choose", it)
+	changed(silent and "paste" or "choose", it)
 	return true
 end
 function M.remove(it)

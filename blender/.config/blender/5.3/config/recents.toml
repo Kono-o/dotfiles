@@ -1,23 +1,31 @@
-title = "Saved UI State Settings"
-name = "Blender"
 blender_version = 503
-
-["panel.sortorder"]
-_default = -1
+name = "Blender"
+title = "Saved UI State Settings"
 
 [project]
 last = ""
 
-["temp.window.dimensions"]
-_default = [100.0, 900.0, 200.0, 800.0]
-PREFERENCES = [3.84, 919.68, 3.84, 1003.2]
-FILE_BROWSER = [99.84, 1159.68, 349.44, 949.44]
-GRAPH_EDITOR = [50.0, 950.0, 200.0, 780.0]
-IMAGE_EDITOR = [50.0, 1360.0, 50.0, 830.0]
-INFO = [100.0, 1000.0, 300.0, 880.0]
-OUTLINER = [100.0, 550.0, 350.0, 800.0]
-PROJECT = [100.0, 800.0, 500.0, 850.0]
+["panel.sortorder"]
+_default = -1
+FILEBROWSER_PT_bookmarks_system = 1
+FILEBROWSER_PT_bookmarks_recents = 3
+FILEBROWSER_PT_bookmarks_favorites = 0
+FILEBROWSER_PT_bookmarks_volumes = 2
 
 ["panel.open"]
 _default = true
+FILEBROWSER_PT_bookmarks_system = true
+FILEBROWSER_PT_bookmarks_recents = true
+FILEBROWSER_PT_bookmarks_favorites = true
+FILEBROWSER_PT_bookmarks_volumes = true
+
+["temp.window.dimensions"]
+PROJECT = [100.0, 800.0, 500.0, 850.0]
+OUTLINER = [100.0, 550.0, 350.0, 800.0]
+INFO = [100.0, 1000.0, 300.0, 880.0]
+IMAGE_EDITOR = [50.0, 1360.0, 50.0, 830.0]
+GRAPH_EDITOR = [50.0, 950.0, 200.0, 780.0]
+FILE_BROWSER = [97.92, 1159.68, 349.44, 947.52]
+PREFERENCES = [3.84, 919.68, 3.84, 1003.2]
+_default = [100.0, 900.0, 200.0, 800.0]
 

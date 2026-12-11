@@ -19,6 +19,9 @@ local Gdk = lgi.require("Gdk", "3.0")
 local GdkPixbuf = lgi.GdkPixbuf
 local comp = require("configuration.wibox_components")
 local snd = require("configuration.sound")
+local filters = require("configuration.shot_filters")
+local layers = require("configuration.shot_layers")
+local filter_panel = require("configuration.filter_panel")
 local C = comp.colors
 local lerp = comp.helpers.lerp_hex
 local xesc = gears.string.xml_escape
@@ -47,7 +50,7 @@ end
 awesome.register_xproperty("_KONO_GHOST", "boolean")
 
 -- ── settings (kept in ~/.cache/awesome/shot_settings.lua) ──
-local PALETTE = { "#ff2d55", "#ff8a00", "#ffd400", "#22e36b", "#00c8ff", "#3d6bff", "#9b4dff", "#ff3ec8", "#ffffff" }
+local PALETTE = { C.red, "#ff8a00", "#ffd400", "#22e36b", "#00c8ff", "#3d6bff", "#9b4dff", "#ff3ec8", "#ffffff" }
 local cfg = {
 	dir = HOME .. "/Pictures/shots", enter = "both", name = "date_window", format = "png",
 	dim = 0.78, loupe = true, sound = true, font = "JetBrainsMono Nerd Font Bold",
@@ -129,12 +132,76 @@ local function measure(cr, s, font) return layout_for(cr, s, font or FONT, true)
 
 -- ── one session ──
 local S -- nil while closed
-local checkpoint, add_shape, draw_selected, draw_layers -- (the editing code, defined further down)
+local checkpoint, add_shape, draw_selected, draw_layers, draw_shape -- (the editing code, defined further down)
+local finish, anim
 local ov = wibox({ ontop = true, visible = false, type = "splash", bg = "#000000", cursor = "crosshair" })
 ov:set_xproperty("_KONO_GHOST", true)
 local canvas = wibox.widget.base.make_widget()
 ov.widget = canvas
-local function dirty() canvas:emit_signal("widget::redraw_needed") end
+local function dirty()
+	canvas:emit_signal("widget::redraw_needed")
+	if anim and not anim.started then anim.timeout = 1 / 60; anim:start() end
+end
+
+local function filter_rect()
+	local r = S.sel
+	return r and r.w >= 2 and r.h >= 2 and table.concat({ r.x, r.y, r.w, r.h }, ":") or nil
+end
+local function has_filters()
+	return filters.active(S.background.fx) or layers.active(S.shapes)
+end
+local function current_filter()
+	local result = S.filtered
+	if result and result.revision == S.revision and result.rect == filter_rect() then return result.surface end
+end
+local filter_timer
+local function render_filter()
+	if not S or S.closing or S.filter_running or current_filter() or not filter_rect() then return end
+	if not has_filters() then S.filtered = nil; return end
+	if S.drag and S.drag.kind ~= "ui" then return end
+	local session, revision, key = S, S.revision, filter_rect()
+	local function valid() return S == session and not S.closing and S.revision == revision and filter_rect() == key end
+	S.filter_running = true
+	layers.render(gears.table.clone(S.sel, false), S.img, gears.table.clone(S.background.fx, true),
+		gears.table.clone(S.shapes, true), draw_shape, valid, function(surface, err)
+			if S ~= session or S.closing then return end
+			S.filter_running = false
+			if not valid() then
+				filter_timer:again()
+			elseif surface then
+				S.filtered = { revision = revision, rect = key, surface = surface }
+				local output = S.filter_output
+				S.filter_output = nil
+				if output then finish(output) end
+			else
+				if S.filter_output then S.menu, S.fx_tab, S.fx_index = "filters", "stack", 1 end
+				S.filter_error, S.filter_output = err, nil
+			end
+			dirty()
+		end)
+end
+filter_timer = gears.timer({ timeout = 0.12, single_shot = true, callback = render_filter })
+local function refresh_filter()
+	S.revision = (S.revision or 0) + 1
+	S.filter_error = nil
+	if S.sel and (has_filters() or S.filtered or S.filter_running) then filter_timer:again() end
+end
+
+local function filter_target()
+	return S.target or S.ss or S.background
+end
+local function edit_filter(action, value)
+	local target = filter_target()
+	target.fx = target.fx or {}
+	if action == "parameter" then
+		local effect = target.fx[S.fx_index]
+		if not effect or filters.values(effect)[value.id] == value.value then return end
+	end
+	checkpoint(action == "parameter" and ("filter:" .. value.id) or nil)
+	S.fx_index = filter_panel.change(target.fx, S.fx_index, action, value)
+	S.fx_tab, S.filter_before, S.filter_output = "stack", nil, nil
+	refresh_filter()
+end
 
 local function norm(x0, y0, x1, y1)
 	return { x = math.min(x0, x1), y = math.min(y0, y1), w = math.abs(x1 - x0), h = math.abs(y1 - y0) }
@@ -163,7 +230,7 @@ local function pixelate(cr, sh)
 	cr:paint()
 	cr:restore()
 end
-local function draw_shape(cr, sh, caret)
+draw_shape = function(cr, sh, caret)
 	local p, w = sh.p, sh.size
 	cr:new_path()
 	cr:set_line_cap(cairo.LineCap.ROUND)
@@ -251,8 +318,10 @@ end
 
 -- ── hit regions: rebuilt on every draw, used by the next press / hover ──
 local R, Rnext = {}, {}
+local panel_transform
 local function reg(x, y, w, h, t)
 	t = t or {}
+	x, y, w, h = filter_panel.transform(panel_transform, x, y, w, h, t)
 	t.x, t.y, t.w, t.h = x, y, w, h
 	Rnext[#Rnext + 1] = t
 	return S and inside(t, S.mx, S.my)
@@ -280,7 +349,7 @@ local function card(cr, x, y, w, h)
 end
 local CHW
 --  title ──────  (an icon, then the title)
-local HEAD_ICON = { layers = "\u{f5fd}", font = "\u{f031}", tool = "\u{f0ad}", colour = "\u{f53f}", brush = "\u{f1fc}", output = "\u{f0c7}", settings = "\u{f013}", filter = "\u{f0d0}" }
+local HEAD_ICON = { layers = "\u{f5fd}", font = "\u{f031}", tool = "\u{f0ad}", colour = "\u{f53f}", brush = "\u{f1fc}", output = "\u{f0c7}", settings = "\u{f013}", filters = "\u{f0d0}" }
 local function header(cr, x, y, w, title, col)
 	local m = sp(col, HEAD_ICON[title] or "\u{f111}") .. "  " .. sp(C.bright, xesc(title), true) .. " "
 	local tw = text(cr, m, x, y)
@@ -335,7 +404,7 @@ local function row(cr, x, y, w, left, right, on, t)
 end
 -- [██████░░░░] as text; the region sets the value from the pointer's x while dragged
 local EIGHTHS = { "░", "▒", "▒", "▒", "▒", "▓", "▓" } -- (the edge cell fades ░▒▓, like the mic meter; no ▏▎▍ slivers)
-local function slider(cr, x, y, cells, frac, col, set)
+local function slider(cr, x, y, cells, frac, col, set, region)
 	local exact = clamp(frac, 0, 1) * cells
 	local full = math.floor(exact)
 	local part = full < cells and EIGHTHS[math.floor((exact - full) * 8)] or nil
@@ -344,7 +413,9 @@ local function slider(cr, x, y, cells, frac, col, set)
 	local w = text(cr, m, x, y)
 	local x0, x1 = x + CHW, x + w - CHW
 	local function at(mx) set(clamp((mx - x0) / (x1 - x0), 0, 1)) end
-	reg(x, y - 2, w, 20, { press = at, drag = at })
+	region = region or {}
+	region.press, region.drag = at, at
+	reg(x, y - 2, w, 20, region)
 	return w
 end
 
@@ -358,7 +429,7 @@ end
 -- the dock: a list panel in the desktop's row style, beside the selection
 local DW = 184 -- its width
 local DROW, DSEP = 20, 7
-local DOCK_ROWS = 11 -- (tool, style, font, text | undo·redo | done, copy, save | more, cancel)
+local DOCK_ROWS = 13
 local DOCK_H = 8 + DOCK_ROWS * DROW + 3 * DSEP + 6
 local BW = DW -- (older code: the dock's width)
 -- fonts for the text tool: what's installed and worth offering
@@ -450,6 +521,13 @@ local function draw_dock(cr)
 	row(cr, x + 4, by, w, sp(S.tool == "text" and S.col or C.text, "T") .. "  " .. sp(C.text, "text"), nil,
 		S.tool == "text", { strip = "text" })
 	by = by + DROW
+	local color = has_filters() and C.lavender or C.muted
+	row(cr, x + 4, by, w, sp(color, "◐") .. "  " .. sp(C.text, "filters"), tick("filters"),
+		S.menu == "filters", { strip = "filters" })
+	by = by + DROW
+	row(cr, x + 4, by, w, sp(C.lavender, "▤") .. "  " .. sp(C.text, "layers"), nil,
+		S.layers_open == true, { strip = "layers" })
+	by = by + DROW
 	sep()
 	-- undo | redo
 	local hw = math.floor(w / 2)
@@ -467,7 +545,7 @@ local function draw_dock(cr)
 	row(cr, x + 4, by, w, sp(C.yellow, "\u{f0c7}") .. "  " .. sp(C.text, "save"), nil, false, { strip = "save", col = C.yellow })
 	by = by + DROW
 	sep()
-	row(cr, x + 4, by, w, sp(C.muted, "\u{f013}") .. "  " .. sp(C.text, "options"), tick("out"), S.menu == "out", { strip = "out" })
+	row(cr, x + 4, by, w, sp(C.muted, "\u{f013}") .. "  " .. sp(C.text, "settings"), tick("out"), S.menu == "out", { strip = "out" })
 	menu_draw.out_y = by; by = by + DROW
 	row(cr, x + 4, by, w, sp(C.red, "✕") .. "  " .. sp(C.text, "cancel"), nil, false, { strip = "close", col = C.red })
 	if S.menu and menu_draw[S.menu] then
@@ -490,6 +568,33 @@ local function menu_box(x, by, side, w, h)
 	if mx < 4 then mx = x + BW + 6 end
 	local my = clamp(by - 6, 4, S.g.height - h - 4)
 	return mx, my
+end
+
+local function draw_filters(cr, panel)
+	panel_transform = panel
+	cr:save()
+	cr:translate(panel.x, panel.y)
+	cr:scale(panel.scale, panel.scale)
+	local target = filter_target()
+	local name = target.kind == "background" and "background" or target.name or (TOOL[target.kind] and TOOL[target.kind].name) or target.kind
+	filter_panel.draw(cr, 0, 0, {
+		colors = C, sp = sp, card = card, row = row, text = text, measure = measure,
+		header = function(ctx, x, y, w) header(ctx, x, y, w, "filters", C.lavender) end,
+		slider = function(ctx, x, y, fraction, set, id)
+			slider(ctx, x, y, 18, fraction, C.lavender, set, { filter_param = id, up = function() S.cp_kind = nil end })
+		end,
+	}, {
+		label = "Target · " .. xesc(name), stack = target.fx or {}, index = S.fx_index,
+		tab = S.fx_tab, before = S.filter_before,
+		close = function() S.menu = nil; S.filter_before = nil end,
+		page = function(tab) S.fx_tab = tab end,
+		select = function(i) S.fx_index = i end,
+		change = edit_filter,
+		compare = function() S.filter_before = not S.filter_before end,
+		status = S.filter_error or (has_filters() and not current_filter() and "Applying…" or nil),
+	})
+	cr:restore()
+	panel_transform = nil
 end
 
 -- tools as a 2-column grid of glyph + name
@@ -616,7 +721,7 @@ menu_draw.style = function(cr, x, by, side)
 end
 
 local ENTER = { both = "copy + save", copy = "copy", save = "save" }
-local close, finish
+local close
 local function cycle(list, cur)
 	for i, v in ipairs(list) do if v == cur then return list[i % #list + 1] end end
 	return list[1]
@@ -626,7 +731,7 @@ menu_draw.out = function(cr, x, by, side)
 	local w = 262
 	local h = 32 + 4 * 20 + 26 + 7 * 20 + 18
 	local mx, my = menu_box(x, by, side, w, h)
-	my = clamp(by + BH + MOREH - h + 6, 4, S.g.height - h - 4) -- grows upward from the ··· row
+	my = clamp(by + DROW - h + 6, 4, math.max(4, S.g.height - h - 4))
 	card(cr, mx, my, w, h)
 	local yy = my + 6 + header(cr, mx + 8, my + 4, w - 16, "output", C.green)
 	local keys = { both = "⏎", copy = "ctrl c", save = "ctrl s" }
@@ -654,7 +759,7 @@ menu_draw.out = function(cr, x, by, side)
 	local lx = mx + 6 + 2.5 * CHW -- (lined up with the rows' content)
 	text(cr, lab("dim"), lx, yy + 1)
 	local sw = slider(cr, lx + 8 * CHW, yy + 1, 12, (cfg.dim - 0.3) / 0.65, C.lavender,
-		function(f) cfg.dim = 0.3 + f * 0.65; save_cfg() end)
+		function(f) cfg.dim = 0.3 + f * 0.65 end)
 	text(cr, sp(C.text, math.floor(cfg.dim * 100 + 0.5) .. "%"), lx + 8 * CHW + sw + 6, yy + 1)
 	yy = yy + 20
 	yy = yy + row(cr, mx + 2, yy, w - 4, lab("loupe") .. sp(cfg.loupe and C.green or C.empty, cfg.loupe and "on" or "off"), sp(C.empty, "↻"), false,
@@ -794,33 +899,60 @@ local function frame(cr, r, live)
 	cr:set_line_cap(cairo.LineCap.BUTT)
 end
 
+local function draw_capture(cr, t, paint_image)
+	local s = S.sel
+	cr:save()
+	cr:rectangle(s.x, s.y, s.w, s.h); cr:clip()
+	if paint_image then
+		cr:set_source_surface(S.img, 0, 0)
+		cr:paint()
+	end
+	local result = not S.filter_before and has_filters() and (current_filter()
+		or S.menu == "filters" and S.filtered and S.filtered.rect == filter_rect() and S.filtered.surface)
+	if result then
+		cr:set_source_surface(result, s.x, s.y)
+		cr:paint()
+	else
+		for _, node in ipairs(S.shapes) do layers.paint(node, function(sh) draw_shape(cr, sh) end) end
+	end
+	if S.live then draw_shape(cr, S.live) end
+	if S.ghost then
+		local a = 1 - ease((t - S.ghost.t) / 0.16)
+		if a > 0 then
+			S.busy = t
+			cr:push_group(); draw_shape(cr, S.ghost.sh); cr:pop_group_to_source(); cr:paint_with_alpha(a)
+		else S.ghost = nil end
+	end
+	if S.text then draw_shape(cr, S.text, (t * 2) % 2 < 1.2) end
+	cr:restore()
+end
+
 function canvas:fit(_, w, h) return w, h end
 function canvas:draw(_, cr, W, H)
 	if not S then return end
 	Rnext = {}
 	CHW = CHW or measure(cr, "x")
 	local t = now()
-	-- k: 0 → 1 as it opens, back to 0 as it closes (the frozen picture itself never fades,
-	-- it's the same as the live screen underneath)
-	local k = ease((t - S.t0) / T_IN) * (S.closing and (1 - ease((t - S.closing) / T_OUT)) or 1)
 	cr:set_source_surface(S.img, 0, 0)
 	cr:paint()
-	local hi = S.sel or S.hover
-	if S.sel then
+	if S.menu == "filters" and S.sel and not S.closing then
+		local panel, preview = filter_panel.layout(S.sel, W, H)
+		rgb(cr, "#000000", preview == S.sel and cfg.dim or 1); cr:paint()
 		cr:save()
-		cr:rectangle(S.sel.x, S.sel.y, S.sel.w, S.sel.h); cr:clip()
-		for _, sh in ipairs(S.shapes) do draw_shape(cr, sh) end
-		if S.live then draw_shape(cr, S.live) end
-		if S.ghost then
-			local a = 1 - ease((t - S.ghost.t) / 0.16)
-			if a > 0 then
-				S.busy = t
-				cr:push_group(); draw_shape(cr, S.ghost.sh); cr:pop_group_to_source(); cr:paint_with_alpha(a)
-			else S.ghost = nil end
-		end
-		if S.text then draw_shape(cr, S.text, (now() * 2) % 2 < 1.2) end
+		cr:translate(preview.x, preview.y)
+		cr:scale(preview.w / S.sel.w, preview.h / S.sel.h)
+		cr:translate(-S.sel.x, -S.sel.y)
+		draw_capture(cr, t, true)
 		cr:restore()
+		frame(cr, preview, false)
+		draw_filters(cr, panel)
+		R = Rnext
+		return
 	end
+	-- The frozen desktop stays visible while the overlay opens and closes.
+	local k = ease((t - S.t0) / T_IN) * (S.closing and (1 - ease((t - S.closing) / T_OUT)) or 1)
+	local hi = S.sel or S.hover
+	if S.sel then draw_capture(cr, t) end
 	-- dim everything but the selection (or the window under the pointer)
 	cr:new_path()
 	cr:set_fill_rule(cairo.FillRule.EVEN_ODD)
@@ -877,11 +1009,11 @@ function canvas:draw(_, cr, W, H)
 		if a < 1 then
 			cr:push_group()
 			cr:translate(0, (1 - a) * 6)
-			draw_dock(cr)
 			draw_layers(cr)
+			draw_dock(cr)
 			cr:pop_group_to_source()
 			cr:paint_with_alpha(a)
-		else draw_dock(cr); draw_layers(cr) end
+		else draw_layers(cr); draw_dock(cr) end
 	else
 		cr:save()
 		cr:translate(0, (1 - k) * 8)
@@ -902,7 +1034,13 @@ local function render_out()
 	cr:translate(-s.x, -s.y)
 	cr:set_source_surface(S.img, 0, 0)
 	cr:paint()
-	for _, sh in ipairs(S.shapes) do draw_shape(cr, sh) end
+	local result = current_filter()
+	if result and has_filters() then
+		cr:set_source_surface(result, s.x, s.y)
+		cr:paint()
+	else
+		for _, node in ipairs(S.shapes) do layers.paint(node, function(sh) draw_shape(cr, sh) end) end
+	end
 	return out
 end
 
@@ -910,13 +1048,36 @@ local function commit_text()
 	if S.text then
 		local t = S.text
 		S.text = nil
-		if t.s ~= "" then add_shape(t) end
+		local slot = S.text_slot
+		S.text_slot = nil
+		if slot then
+			if t.s ~= "" and slot.parent then
+				table.insert(slot.parent, slot.index, t)
+				S.ss, S.target = t, t
+			end
+			refresh_filter()
+		elseif t.s ~= "" then add_shape(t) end
+	end
+end
+local function cancel_text()
+	local slot = S.text_slot
+	S.text, S.text_slot = nil, nil
+	if slot and slot.parent then
+		table.insert(slot.parent, slot.index, slot.original)
+		S.ss, S.target = slot.original, slot.original
+		refresh_filter()
 	end
 end
 
 finish = function(what)
 	if not S or not S.sel or S.sel.w < 2 or S.sel.h < 2 then return end
 	commit_text()
+	if has_filters() and not current_filter() then
+		S.filter_output, S.filter_error = what, nil
+		if filter_timer.started then filter_timer:stop() end
+		render_filter()
+		return
+	end
 	local out = render_out()
 	local w, h, label = S.sel.w, S.sel.h, S.label or "region"
 	S.flash = now()
@@ -962,12 +1123,15 @@ local function deep(t)
 	return o
 end
 local function snapshot()
-	local idx
-	for i, sh in ipairs(S.shapes) do if sh == S.ss then idx = i end end
-	return { shapes = deep(S.shapes), num = S.num, ss = idx }
+	local target
+	for i, row in ipairs(layers.rows(S.shapes)) do
+		if row.node == filter_target() then target = i; break end
+	end
+	return { shapes = deep(S.shapes), background = deep(S.background), num = S.num, target = target }
 end
 -- `kind` coalesces a burst of the same change (a slider drag, scrolling the size) into one step
 checkpoint = function(kind)
+	refresh_filter()
 	local t = now()
 	if kind and S.cp_kind == kind and t - (S.cp_t or 0) < 0.8 then S.cp_t = t; return end
 	S.cp_kind, S.cp_t = kind, t
@@ -976,15 +1140,19 @@ checkpoint = function(kind)
 	S.redo = {}
 end
 local function restore(snap)
-	S.shapes, S.num = snap.shapes, snap.num
-	S.ss = snap.ss and S.shapes[snap.ss] or nil
+	S.shapes, S.num, S.background = snap.shapes, snap.num, snap.background
+	local row = snap.target and layers.rows(S.shapes)[snap.target]
+	S.target = row and row.node or nil
+	S.ss = S.target and S.target.p and not S.target.hidden and S.target or nil
+	S.layer_marks, S.ghost, S.filter_before = {}, nil, nil
+	S.fx_index, S.fx_tab = 1, "stack"
+	refresh_filter()
 end
 local function undo()
 	commit_text()
 	local snap = table.remove(S.undo)
 	if not snap then return end
 	S.redo[#S.redo + 1] = snapshot()
-	if #snap.shapes < #S.shapes then S.ghost = { sh = S.shapes[#S.shapes], t = now() } end -- it fades out
 	restore(snap)
 	S.cp_kind = nil
 	play("tick", 0.03)
@@ -999,8 +1167,10 @@ local function redo()
 end
 add_shape = function(sh)
 	checkpoint()
-	S.shapes[#S.shapes + 1] = sh
-	S.ss = sh -- the new element stays selected, ready to tweak
+	local target = S.target
+	local parent = target and (target.children or layers.find(S.shapes, target)) or S.shapes
+	table.insert(parent or S.shapes, sh)
+	S.ss, S.target, S.layer_marks = sh, sh, {}
 end
 
 local function num_r(sh) return 9 + sh.size * 1.1 end
@@ -1022,8 +1192,13 @@ local function seg_dist(px, py, ax, ay, bx, by)
 end
 -- the topmost element under a point
 local function shape_at(x, y)
-	for i = #S.shapes, 1, -1 do
-		local sh = S.shapes[i]
+	local hidden_depth
+	for _, layer in ipairs(layers.rows(S.shapes)) do
+		local sh = layer.node
+		if hidden_depth and layer.depth > hidden_depth then goto next_layer end
+		hidden_depth = sh.hidden and layer.depth or nil
+		if sh.hidden then goto next_layer end
+		if not sh.p then goto next_layer end
 		local k, p = sh.kind, sh.p
 		local tol = sh.size / 2 + 6
 		if k == "line" or k == "arrow" then
@@ -1041,6 +1216,7 @@ local function shape_at(x, y)
 			local b = bbox(sh)
 			if inside({ x = b.x - 4, y = b.y - 4, w = b.w + 8, h = b.h + 8 }, x, y) then return sh end
 		end
+		::next_layer::
 	end
 end
 -- grips of the selected element: lines / arrows get their two ends, text and numbers their
@@ -1082,9 +1258,10 @@ end
 local function delete_selected()
 	if not S.ss then return end
 	checkpoint()
-	for i, sh in ipairs(S.shapes) do if sh == S.ss then table.remove(S.shapes, i); break end end
+	local parent, at = layers.find(S.shapes, S.ss)
+	if parent then table.remove(parent, at) end
 	S.ghost = { sh = S.ss, t = now() }
-	S.ss = nil
+	S.ss, S.target, S.layer_marks = nil, nil, {}
 	play("tick", 0.03)
 end
 local function nudge_selected(dx, dy)
@@ -1097,96 +1274,159 @@ local KIND_G = { line = "╱", arrow = "↗", rect = "□", ellipse = "○", pen
 -- ── layers: everything drawn, newest on top, opposite the dock ──
 --   click a row: select it (the inspector edits it) · drag it: move it in the stack · ✕ / del: delete
 --   hovering a row outlines that element on the picture
-local LW, LMAX = 200, 14
-local function layer_label(sh)
-	if sh.kind == "text" then return '"' .. (sh.s ~= "" and sh.s:gsub("\n", " ") or " ") .. '"' end
-	if sh.kind == "number" then return "#" .. tostring(sh.n) end
-	return (TOOL[sh.kind] and TOOL[sh.kind].name or sh.kind):gsub(" / resize", "")
+local LW, LMAX = 244, 10
+local function layer_label(node)
+	if node.name then return node.name end
+	if node.kind == "text" then return '"' .. node.s:gsub("\n", " ") .. '"' end
+	if node.kind == "number" then return "#" .. tostring(node.n) end
+	return (TOOL[node.kind] and TOOL[node.kind].name) or node.kind
+end
+local function select_layer(node)
+	S.target, S.ss = node, node.p and not node.hidden and node or nil
+end
+local function open_effects(node)
+	commit_text()
+	select_layer(node)
+	S.menu, S.fx_index = "filters", 1
+	S.fx_tab = #(node.fx or {}) > 0 and "stack" or "add"
+end
+local function group_layers()
+	local target = filter_target()
+	local parent, index = layers.find(S.shapes, target)
+	if not parent then return end
+	if target.children and not next(S.layer_marks) then
+		-- Ungrouping a filtered composite would change the effect's scope.
+		if #(target.fx or {}) > 0 then play("error"); return end
+		for _, child in ipairs(target.children) do
+			if child.kind == "adjustment" and #(child.fx or {}) > 0 then play("error"); return end
+		end
+		checkpoint()
+		table.remove(parent, index)
+		for i, child in ipairs(target.children) do table.insert(parent, index + i - 1, child) end
+		select_layer(target.children[#target.children] or S.background)
+		return
+	end
+	checkpoint()
+	local group = { kind = "group", name = "group", children = {} }
+	for i = #parent, 1, -1 do
+		local node = parent[i]
+		if node == target or S.layer_marks[node] then
+			table.insert(group.children, 1, table.remove(parent, i))
+			index = i
+		end
+	end
+	table.insert(parent, index, group)
+	S.layer_marks = {}
+	select_layer(group)
+end
+local function adjust_layer()
+	commit_text()
+	local target = filter_target()
+	local parent, index = layers.find(S.shapes, target)
+	if target.children then parent, index = target.children, #target.children end
+	parent, index = parent or S.shapes, index or 0
+	checkpoint()
+	local node = { kind = "adjustment", name = "adjustment" }
+	table.insert(parent, index + 1, node)
+	open_effects(node)
+end
+local function remove_layer(node)
+	local parent, index = layers.find(S.shapes, node)
+	if not parent then return end
+	checkpoint()
+	table.remove(parent, index)
+	S.target, S.ss, S.layer_marks = nil, nil, {}
 end
 draw_layers = function(cr)
 	S.lhover = nil
-	local n = #S.shapes
-	if n == 0 then return end
+	if S.layers_open == false or (not S.layers_open and #S.shapes == 0) then return end
+	local entries = layers.rows(S.shapes)
+	entries[#entries + 1] = { node = S.background, depth = 0 }
 	local dx, _, side = dock_pos()
-	local shown = math.min(n, LMAX)
-	local h = 30 + shown * 20 + (n > LMAX and 18 or 0) + 4
-	-- opposite the dock; beside it if there's no room there
-	local x
-	if side == "right" then x = S.sel.x - LW - 9 else x = S.sel.x + S.sel.w + 9 end
-	if x < 4 or x + LW > S.g.width - 4 then x = (dx - LW - 6 >= 4) and dx - LW - 6 or dx + DW + 6 end
-	local y = clamp(S.sel.y, 4, S.g.height - h - 4)
-	card(cr, x, y, LW, h)
-	local yy = y + 6 + header(cr, x + 8, y + 4, LW - 16, "layers", C.lavender)
-	local y0 = yy
-	-- top first; while a row is dragged, it sits in the slot under the pointer (a live preview)
-	local order = {}
-	for k = n, n - shown + 1, -1 do order[#order + 1] = S.shapes[k] end
-	local L = S.ldrag
-	local function slot_at(py) return clamp(math.floor((py - y0) / 20) + 1, 1, #order) end
-	if L and L.moved then
-		for i, sh in ipairs(order) do if sh == L.sh then table.remove(order, i); break end end
-		table.insert(order, math.min(slot_at(L.y), #order + 1), L.sh)
+	local shown = math.min(#entries, LMAX)
+	local h = 113 + shown * 20
+	local x = side == "right" and S.sel.x - LW - 9 or S.sel.x + S.sel.w + 9
+	if x < 4 or x + LW > S.g.width - 4 then
+		x = dx - LW - 6 >= 4 and dx - LW - 6 or dx + DW + 6
 	end
-	for i, sh in ipairs(order) do
-		local on = S.ss == sh or (L and L.sh == sh)
-		local g = TOOL[sh.kind] and TOOL[sh.kind].g or "·"
-		local label = layer_label(sh)
-		local cs = {}
-		for _, c in utf8.codes(label) do cs[#cs + 1] = utf8.char(c) end
-		if #cs > 10 then label = table.concat(cs, "", 1, 9) .. "…" end
-		local hot = reg(x + 4, yy, LW - 8, 19, {}) -- (only to know it's hovered; the row below takes clicks)
-		if hot and not L then S.lhover = sh end
-		local grip = sp(L and L.sh == sh and L.moved and C.bright or "#3a4252", "⠿")
-		row(cr, x + 4, yy, LW - 8, sp(sh.col, g) .. "  " .. sp(on and C.bright or C.text, xesc(label)), grip, on, {
-			-- press: select (or deselect); drag: move it in the stack; let go: it lands there
-			press = function(_, py)
-				commit_text()
-				S.ldrag = { sh = sh, y = py, y_start = py, moved = false, was = S.ss }
-				S.ss, S.menu = sh, nil
-				play("tick", 0.03)
-			end,
-			drag = function(_, py)
-				local Ld = S.ldrag
-				if not Ld then return end
-				Ld.y = py
-				if math.abs(py - Ld.y_start) > 4 then Ld.moved = true end
-			end,
-			up = function(_, py)
-				local Ld = S.ldrag
-				S.ldrag = nil
-				if not Ld then return end
-				if not Ld.moved then
-					if Ld.was == sh then S.ss = nil end -- (a click on the selected one deselects)
-					return
-				end
-				-- the slot it was dropped in → its index in the stack (slot 1 = the top)
-				local target = n - (slot_at(py) - 1)
-				local from
-				for k2, x2 in ipairs(S.shapes) do if x2 == sh then from = k2 end end
-				if from and target ~= from then
-					checkpoint()
-					table.remove(S.shapes, from)
-					table.insert(S.shapes, clamp(target, 1, #S.shapes + 1), sh)
-					play("tick", 0.02)
-				end
-			end,
-		})
-		-- delete, at the row's right end (registered last: it wins the click)
-		if (hot or on) and not (L and L.moved) then
-			local cx = x + LW - 8 - 2.5 * CHW - 2 * 16
-			local h2 = reg(cx, yy, 16, 19, { press = function()
-				checkpoint()
-				for k2, x2 in ipairs(S.shapes) do if x2 == sh then table.remove(S.shapes, k2); break end end
-				S.ghost = { sh = sh, t = now() }
-				if S.ss == sh then S.ss = nil end
-				play("tick", 0.03)
-			end })
-			text(cr, "✕", cx + 3, yy + 1, h2 and C.red or lerp(C.red, "#000000", 0.35))
-		end
+	x = clamp(x, 4, math.max(4, S.g.width - LW - 4))
+	local y = clamp(S.sel.y, 4, math.max(4, S.g.height - h - 4))
+	card(cr, x, y, LW, h)
+	reg(x, y, LW, h, { layer_panel = true })
+	local yy = y + 6 + header(cr, x + 8, y + 4, LW - 16, "layers", C.lavender)
+	local hw = (LW - 8) / 2
+	local current = filter_target()
+	local label = current.children and not next(S.layer_marks) and "ungroup" or "group"
+	row(cr, x + 4, yy, hw, sp(C.lavender, label), nil, false, { press = group_layers, control = "layer_group" })
+	row(cr, x + 4 + hw, yy, hw, sp(C.lavender, "+ adjustment"), nil, false, { press = adjust_layer, control = "layer_adjust" })
+	yy = yy + 20
+	row(cr, x + 4, yy, hw, sp(C.cyan, "filters"), nil, false,
+		{ press = function() open_effects(filter_target()) end, control = "layer_filters" })
+	row(cr, x + 4 + hw, yy, hw, sp(C.muted, current.hidden and "show" or "hide"), nil, current.hidden, { press = function()
+		local node = filter_target()
+		if node == S.background then return end
+		checkpoint()
+		node.hidden = not node.hidden
+		if node.hidden then S.ss = nil elseif node.p then S.ss = node end
+	end, control = "layer_visibility" })
+	yy = yy + 20
+	local renaming = S.edit and S.edit.field == "layer"
+	local rename = renaming and S.edit.s or "rename"
+	local tail = utf8.offset(rename, -8, #rename + 1)
+	if tail and tail > 1 then rename = "…" .. rename:sub(tail) end
+	row(cr, x + 4, yy, hw, sp(C.muted, xesc(rename) .. (renaming and "▏" or "")), nil, renaming, {
+		cursor = "xterm", press = function()
+			local node = filter_target()
+			if node ~= S.background and not S.edit then S.edit = { field = "layer", node = node, s = layer_label(node) } end
+		end, control = "layer_rename",
+	})
+	row(cr, x + 4 + hw, yy, hw, sp(C.red, "delete"), nil, false,
+		{ press = function() remove_layer(filter_target()) end, control = "layer_delete" })
+	yy = yy + 20
+	local first = clamp(S.layer_scroll or 1, 1, math.max(1, #entries - shown + 1))
+	local top = yy
+	for i = first, first + shown - 1 do
+		local entry = entries[i]
+		local node = entry.node
+		local on = current == node or S.layer_marks[node]
+		local icon = node.children and "▣" or node.kind == "adjustment" and "◐" or KIND_G[node.kind] or "▧"
+		local suffix = node.hidden and sp(C.muted, "hide") or #(node.fx or {}) > 0 and sp(C.lavender, tostring(#node.fx) .. " fx") or nil
+		local label_text = layer_label(node)
+		local width = math.max(5, 14 - 2 * entry.depth)
+		local trim = utf8.offset(label_text, width + 1)
+		if trim then label_text = label_text:sub(1, trim - 1) .. "…" end
+		local indent = string.rep(" ", math.min(3, entry.depth) * 2)
+		if inside({ x = x + 4, y = yy, w = LW - 8, h = 19 }, S.mx, S.my) and node.p then S.lhover = node end
+		row(cr, x + 4, yy, LW - 8, sp(node.col or C.lavender, indent .. icon) .. " " .. sp(node.hidden and C.muted or C.text, xesc(label_text)),
+			suffix, on, {
+				layer_panel = true, layer_node = node,
+				press = function(_, py)
+					commit_text()
+					if S.shift and entry.parent then
+						if current ~= S.background and not next(S.layer_marks) then S.layer_marks[current] = true end
+						S.layer_marks[node] = not S.layer_marks[node] or nil
+					else S.layer_marks = {} end
+					select_layer(node)
+					S.ldrag = not S.shift and entry.parent and { y = py, start = py } or nil
+					S.menu = nil
+				end,
+				drag = function(_, py) if S.ldrag then S.ldrag.y = py end end,
+				up = function(_, py)
+					local drag = S.ldrag
+					S.ldrag = nil
+					if not drag or math.abs(py - drag.start) < 5 then return end
+					local slot = entries[clamp(first + math.floor((py - top) / 20), first, first + shown - 1)]
+					if slot.parent == entry.parent and slot.node ~= node then
+						checkpoint()
+						table.remove(entry.parent, entry.index)
+						table.insert(entry.parent, slot.index, node)
+					end
+				end,
+			})
 		yy = yy + 20
 	end
-	if n > LMAX then text(cr, sp(C.empty, "+ " .. (n - LMAX) .. " older"), x + 12, yy) end
-	-- the hovered layer, outlined on the picture
+	local hint = #entries > shown and "scroll · shift-click to group" or "shift-click to group · drag to order"
+	text(cr, sp(C.muted, hint), x + 10, yy + 5)
 	if S.lhover and S.lhover ~= S.ss then
 		local b = bbox(S.lhover)
 		rgb(cr, C.bright, 0.55); cr:set_line_width(1)
@@ -1247,6 +1487,7 @@ local function select_rect(r, label)
 	S.sel_t = now()
 	S.label = label
 	S.mode, S.hover = "edit", nil
+	refresh_filter()
 	play("tick", 0.03)
 end
 local function full_rect() return { x = 0, y = 0, w = S.g.width, h = S.g.height } end
@@ -1272,6 +1513,7 @@ local function set_cursor()
 	local r = region_at(S.mx, S.my)
 	local g = S.mode == "edit" and grip_at(S.mx, S.my)
 	if r then c = r.cursor or "left_ptr"
+	elseif S.menu == "filters" then c = "left_ptr"
 	elseif g then
 		c = g["end"] and "fleur" or ((g[3] and g[4]) and ((g[3] == "l") == (g[4] == "t") and "top_left_corner" or "top_right_corner")
 			or g[3] and "sb_h_double_arrow" or "sb_v_double_arrow")
@@ -1297,6 +1539,9 @@ local function end_edit(keep)
 	elseif e.field == "dir" then
 		local d = e.s:gsub("^~", HOME):gsub("/+$", "")
 		if d ~= "" then cfg.dir = d; save_cfg() end
+	elseif e.field == "layer" then
+		local name = e.s:match("^%s*(.-)%s*$")
+		if name ~= "" and name ~= e.node.name then checkpoint(); e.node.name = name end
 	end
 end
 
@@ -1311,17 +1556,23 @@ local function press(b, x, y)
 	end
 	if b == 3 then
 		if S.edit then end_edit(false)
-		elseif S.menu then S.menu = nil
-		elseif S.text then S.text = nil
+		elseif S.menu then S.menu, S.filter_before = nil, nil
+		elseif S.text then cancel_text()
 		elseif S.mode == "edit" then
 			S.mode, S.sel, S.shapes, S.undo, S.redo, S.num, S.label, S.ss = "select", nil, {}, {}, {}, 1, nil, nil
+			S.background, S.filter_output = { kind = "background", fx = {} }, nil
+			S.target, S.layer_marks = nil, {}
+			refresh_filter()
 			S.hover = window_at(x, y)
 		else close() end
 		return
 	end
 	if b == 4 or b == 5 then
+		if S.menu == "filters" then return end
 		local r = region_at(x, y)
-		if r and r.strip == "tool" then cycle_tool(b == 4 and -1 or 1); play("tick", 0.02)
+		if r and r.layer_panel then
+			S.layer_scroll = clamp((S.layer_scroll or 1) + (b == 4 and -1 or 1), 1, math.max(1, #layers.rows(S.shapes) + 2 - LMAX))
+		elseif r and r.strip == "tool" then cycle_tool(b == 4 and -1 or 1); play("tick", 0.02)
 		elseif S.ss and (r and r.inspector or (not r and shape_at(x, y) == S.ss)) then -- resize the selected element
 			checkpoint("size"); S.ss.size = clamp(S.ss.size + (b == 4 and 1 or -1), 0.5, 60); S.ring_t = now()
 		elseif S.mode == "edit" then set_size(S.size + (b == 4 and 1 or -1)); save_cfg() end
@@ -1338,8 +1589,16 @@ local function press(b, x, y)
 			elseif id == "done" then finish(cfg.enter)
 			elseif id == "copy" then finish("copy")
 			elseif id == "save" then finish("save")
+			elseif id == "layers" then
+				S.layers_open = not (S.layers_open == true or S.layers_open == nil and #S.shapes > 0)
+				S.menu = nil
 			elseif id == "text" then commit_text(); set_tool(S.tool == "text" and "arrow" or "text"); S.menu = nil; play("tick", 0.03)
 			else
+				if id == "filters" then
+					commit_text()
+					S.fx_index = 1
+					S.fx_tab = #(filter_target().fx or {}) > 0 and "stack" or "add"
+				end
 				S.menu = S.menu ~= id and id or nil
 				S.menu_t = now()
 				if S.menu == "style" then S.hsv = { hex2hsv(cfg.custom) } end
@@ -1347,11 +1606,11 @@ local function press(b, x, y)
 			end
 		elseif r.press then
 			r.press(x, y)
-			if r.drag then S.drag = { kind = "ui", fn = r.drag, up = r.up } end
+			if r.drag then S.drag = { kind = "ui", fn = r.drag, up = r.up, transient = r.filter_param or r.layer_panel } end
 		end
 		return
 	end
-	if S.menu then S.menu = nil; return end -- a click outside a dropdown just closes it
+	if S.menu then S.menu, S.filter_before = nil, nil; return end -- a click outside a dropdown just closes it
 	if S.mode == "select" then
 		S.drag = { kind = "new", x0 = x, y0 = y, moved = false }
 		return
@@ -1377,11 +1636,13 @@ local function press(b, x, y)
 		commit_text()
 		if S.tool == "text" and hit.kind == "text" and not S.ctrl then -- edit that text again
 			checkpoint()
-			for i, sh in ipairs(S.shapes) do if sh == hit then table.remove(S.shapes, i) end end
-			S.text, S.ss = hit, nil
+			local parent, at = layers.find(S.shapes, hit)
+			S.text_slot = { parent = parent, index = at, original = deep(hit) }
+			if parent then table.remove(parent, at) end
+			S.text, S.ss, S.target = hit, nil, nil
 			return
 		end
-		S.ss = hit
+		S.ss, S.target, S.layer_marks = hit, hit, {}
 		checkpoint()
 		S.drag = { kind = "sedit", mode = "move", sh = hit, orig = deep(hit), ob = bbox(hit), ax = 0, ay = 0, lx = x, ly = y }
 		play("tick", 0.02)
@@ -1487,7 +1748,7 @@ local function release(b, x, y)
 	if not d then return end
 	if d.kind == "ui" then
 		if d.up then d.up(x, y) end
-		save_cfg()
+		if not d.transient then save_cfg() end
 	elseif d.kind == "new" then
 		if d.moved and S.hover and S.hover.w >= 2 and S.hover.h >= 2 then select_rect(S.hover, "region")
 		else
@@ -1499,8 +1760,11 @@ local function release(b, x, y)
 		S.live = nil
 		local big = #p > 1 and (math.abs(p[#p][1] - p[1][1]) + math.abs(p[#p][2] - p[1][2]) > 3)
 		if big or sh.kind == "pen" or sh.kind == "marker" then add_shape(sh) end
+	elseif d.kind == "sedit" then
+		refresh_filter()
 	elseif d.kind == "move" or d.kind == "resize" then
 		if S.label == "screen" then S.label = "region" end
+		refresh_filter()
 	end
 	set_cursor()
 end
@@ -1523,6 +1787,7 @@ local function on_mouse(m)
 end
 
 local keygrab
+local path_keys = { slash = "/", period = ".", minus = "-", underscore = "_", asciitilde = "~" }
 local function on_key(mods, key, event)
 	if not S then return end
 	if key == "Shift_L" or key == "Shift_R" then S.shift = event == "press"; return end
@@ -1542,13 +1807,14 @@ local function on_key(mods, key, event)
 			local o = utf8.offset(S.edit.s, -1)
 			if o then S.edit.s = S.edit.s:sub(1, o - 1) end
 		elseif key == "space" then S.edit.s = S.edit.s .. " "
+		elseif S.edit.field == "dir" and not ctrl and path_keys[key] then S.edit.s = S.edit.s .. path_keys[key]
 		elseif utf8.len(key) == 1 and not ctrl then S.edit.s = S.edit.s .. key end
 		dirty()
 		return
 	end
 	-- typing into a text shape
 	if S.text and not ctrl then
-		if key == "Escape" then if S.text.s == "" then S.text = nil else commit_text() end
+		if key == "Escape" then if S.text.s == "" then cancel_text() else commit_text() end
 		elseif key == "Return" or key == "KP_Enter" then
 			if shift then S.text.s = S.text.s .. "\n" else commit_text() end
 		elseif key == "BackSpace" then
@@ -1560,7 +1826,7 @@ local function on_key(mods, key, event)
 		return
 	end
 	if key == "Escape" then
-		if S.pick then S.pick = false elseif S.menu then S.menu = nil elseif S.ss then S.ss = nil else close(); return end
+		if S.pick then S.pick = false elseif S.menu then S.menu, S.filter_before = nil, nil elseif S.target or S.ss then S.target, S.ss = nil, nil else close(); return end
 		dirty(); return
 	end
 	if key == "Return" or key == "KP_Enter" then
@@ -1577,13 +1843,16 @@ local function on_key(mods, key, event)
 		elseif key == "s" then finish("save")
 		elseif key == "z" and shift then redo()
 		elseif key == "z" then undo()
-		elseif key == "y" then redo() end
+		elseif key == "y" then redo()
+		elseif key == "g" and S.menu ~= "filters" then group_layers() end
 		dirty()
 		return
 	end
+	if S.menu == "filters" then return end
 	local nudge = { Left = { -1, 0 }, Right = { 1, 0 }, Up = { 0, -1 }, Down = { 0, 1 } }
 	local n = tonumber(key)
 	if S.ss and (key == "Delete" or key == "BackSpace") then delete_selected()
+	elseif (key == "Delete" or key == "BackSpace") and S.target then remove_layer(S.target)
 	elseif S.ss and nudge[key] then
 		local k = shift and 10 or 1
 		nudge_selected(nudge[key][1] * k, nudge[key][2] * k)
@@ -1591,6 +1860,7 @@ local function on_key(mods, key, event)
 		local k = shift and 10 or 1
 		S.sel.x = clamp(S.sel.x + nudge[key][1] * k, 0, S.g.width - S.sel.w)
 		S.sel.y = clamp(S.sel.y + nudge[key][2] * k, 0, S.g.height - S.sel.h)
+		refresh_filter()
 	elseif n then set_col(n == 0 and cfg.custom or PALETTE[n] or S.col)
 	elseif key == "bracketleft" then set_size(S.size - 1); save_cfg()
 	elseif key == "bracketright" then set_size(S.size + 1); save_cfg()
@@ -1600,26 +1870,37 @@ local function on_key(mods, key, event)
 	dirty()
 end
 
--- frames: 60 fps while something moves (transitions, hovers), 30 for the frame's running light
-local frame_n = 0
+-- Repaint transitions at 60 fps. A settled editor only needs input or caret redraws.
 local teardown
-local anim = gears.timer({ timeout = 1 / 60, callback = function()
+anim = gears.timer({ timeout = 1 / 60, callback = function()
 	if not S then return end
 	local t = now()
 	if S.closing and t - S.closing > T_OUT + 0.02 then teardown(); return end
-	frame_n = frame_n + 1
 	local busy = S.closing or t - S.t0 < T_IN + 0.05 or t - (S.sel_t or 0) < T_UI + 0.05
 		or t - (S.menu_t or 0) < T_MENU + 0.05 or t - (S.busy or 0) < 0.05 or (S.flash and t - S.flash < 0.15)
-	if busy or (S.mode == "edit" and frame_n % 2 == 0) or S.text or S.edit then dirty() end
+	if busy then
+		if anim.timeout ~= 1 / 60 then anim.timeout = 1 / 60; anim:again() end
+		dirty()
+	elseif S.text or S.edit then
+		if anim.timeout ~= 0.2 then anim.timeout = 0.2; anim:again() end
+		dirty()
+	else
+		anim:stop()
+	end
 end })
 
 -- closing: input is released at once; the dim fades out over T_OUT, then the overlay goes
 teardown = function()
+	-- Release the native image buffers without a full Lua collection on the UI thread.
+	if S then
+		S.img:finish()
+		if S.filtered then S.filtered.surface:finish() end
+	end
 	S = nil
+	if filter_timer.started then filter_timer:stop() end
 	prev, R, Rnext = {}, {}, {}
 	ov.visible = false
 	anim:stop()
-	gears.timer.delayed_call(function() collectgarbage("collect") end)
 end
 close = function(done)
 	require("configuration.tools").release("snap")
@@ -1629,6 +1910,7 @@ close = function(done)
 	if mousegrabber.isrunning() then mousegrabber.stop() end
 	if keygrab then awful.keygrabber.stop(keygrab); keygrab = nil end
 	ov.cursor = "left_ptr"
+	anim.timeout = 1 / 60
 	anim:again()
 end
 
@@ -1642,7 +1924,7 @@ local function grab(scr)
 	local cr = cairo.Context.create(img)
 	Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
 	cr:paint()
-	return img, pb
+	return img
 end
 
 local function valid_col(c) return type(c) == "string" and c:match("^#%x%x%x%x%x%x$") and c or PALETTE[1] end
@@ -1657,7 +1939,7 @@ function M.start()
 		return
 	end
 	local scr = awful.screen.focused()
-	local img, pb = grab(scr)
+	local img = grab(scr)
 	if not img then return end
 	local g = scr.geometry
 	-- windows (top to bottom) and the bar, for click-to-snap
@@ -1681,6 +1963,7 @@ function M.start()
 	S = {
 		g = g, img = img,
 		wins = wins, mode = "select", shapes = {}, undo = {}, redo = {}, num = 1,
+		background = { kind = "background", fx = {} }, layer_marks = {},
 		tool = TOOL[cfg.tool] and cfg.tool or "arrow", col = valid_col(cfg.col), size = clamp(cfg.size, 1, MAX_SIZE),
 		t0 = now(), mx = m.x - g.x, my = m.y - g.y, hov = {},
 	}
@@ -1709,7 +1992,8 @@ function M.full()
 	local scr = awful.screen.focused()
 	local img = grab(scr)
 	if not img then return end
-	S = { g = scr.geometry, img = img, shapes = {}, undo = {}, redo = {}, sel = { x = 0, y = 0, w = scr.geometry.width, h = scr.geometry.height },
+	S = { g = scr.geometry, img = img, shapes = {}, undo = {}, redo = {},
+		background = { kind = "background", fx = {} }, layer_marks = {}, sel = { x = 0, y = 0, w = scr.geometry.width, h = scr.geometry.height },
 		label = "screen", t0 = now(), hov = {} }
 	finish("both")
 end

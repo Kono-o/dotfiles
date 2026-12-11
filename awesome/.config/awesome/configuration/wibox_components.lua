@@ -25,7 +25,7 @@ local C = {
 	green    = "#93ffc7",
 	yellow   = "#ffdc87",
 	peach    = "#ffb88d",
-	red      = "#ff879b",
+	red      = require("configuration.color_util").RED,
 	pink     = "#ff9bda",
 	lavender = "#cdb8ff",
 	grey     = "#b6bfea",
@@ -101,12 +101,11 @@ end
 
 lerp_hex = function(a, b, t)
 	t = math.max(0, math.min(1, t))
-	local function ch(hex, i) return tonumber(hex:sub(i, i + 1), 16) end
-	local out = "#"
-	for i = 2, 6, 2 do
-		out = out .. string.format("%02x", math.floor(ch(a, i) + (ch(b, i) - ch(a, i)) * t + 0.5))
-	end
-	return out
+	a, b = tonumber(a:sub(2, 7), 16), tonumber(b:sub(2, 7), 16)
+	local ar, ag, ab = a >> 16, (a >> 8) & 255, a & 255
+	local br, bg, bb = b >> 16, (b >> 8) & 255, b & 255
+	return string.format("#%02x%02x%02x", math.floor(ar + (br - ar) * t + 0.5),
+		math.floor(ag + (bg - ag) * t + 0.5), math.floor(ab + (bb - ab) * t + 0.5))
 end
 
 -- [████░░] style bar; brackets are a dimmer shade of the fill colour.
@@ -264,6 +263,26 @@ function TW.col(col, t) return (t and t.fade > 0) and lerp_hex(col, "#000000", 0
 function TW.jitter(base)
 	local tm = require("lain.helpers").timer_table[base]
 	if tm then tm.timeout = base * (0.75 + math.random() * 0.5); tm:again() end
+end
+function TW.follow(args, on_line, interval)
+	local pid, exiting
+	local function start()
+		if exiting then return false end
+		local child = awful.spawn.with_line_callback(args, {
+			stdout = on_line,
+			exit = function()
+				pid = nil
+				if not exiting then gears.timer.start_new(interval, start) end
+			end,
+		})
+		if type(child) == "number" then pid = child; return false end
+		return true
+	end
+	if start() then gears.timer.start_new(interval, start) end
+	awesome.connect_signal("exit", function()
+		exiting = true
+		if pid then awesome.kill(pid, 15) end
+	end)
 end
 function TW.int(t) return math.floor((t.value or 0) + 0.5) end
 -- loading placeholders shared by the hover windows: a run of ░ with a soft band of light
@@ -847,6 +866,7 @@ do
 
 	-- ── calendar: week numbers, the neighbouring months' days, this week lit, today [bracketed] ──
 	local cal_t0 = 0 -- reveal start
+	local cal_cache
 	local function month_of(offset)
 		local now_t = os.date("*t")
 		local y, m = now_t.year, now_t.month + offset
@@ -864,12 +884,19 @@ do
 	end
 	local function cal_lines(offset)
 		local now_t = os.date("*t")
-		local y, m = month_of(offset)
-		local first = os.time({ year = y, month = m, day = 1, hour = 12 })
-		local days = os.date("*t", os.time({ year = y, month = m + 1, day = 0, hour = 12 })).day
-		local prev_days = os.date("*t", os.time({ year = y, month = m, day = 0, hour = 12 })).day
-		local lead = (os.date("*t", first).wday + 5) % 7 -- Monday first
+		if not cal_cache or cal_cache.offset ~= offset or cal_cache.day ~= now_t.yday or cal_cache.year ~= now_t.year then
+			local y, m = month_of(offset)
+			local first = os.time({ year = y, month = m, day = 1, hour = 12 })
+			cal_cache = {
+				offset = offset, day = now_t.yday, year = now_t.year, y = y, m = m, rows = {},
+				days = os.date("*t", os.time({ year = y, month = m + 1, day = 0, hour = 12 })).day,
+				prev_days = os.date("*t", first - 86400).day,
+				lead = (os.date("*t", first).wday + 5) % 7,
+			}
+		end
+		local y, m, days, prev_days, lead = cal_cache.y, cal_cache.m, cal_cache.days, cal_cache.prev_days, cal_cache.lead
 		local el = t() - cal_t0
+		local settled = el >= 0.31
 		local cur = offset == 0
 		local pulse = 0.5 + 0.5 * math.sin(t() * 4)
 		local WEEKEND = lerp_hex(C.peach, "#000000", 0.25)
@@ -880,6 +907,10 @@ do
 		end
 		lines[1] = table.concat(hdr)
 		for r = 0, 5 do
+			if settled and cal_cache.rows[r] then
+				lines[#lines + 1] = cal_cache.rows[r]
+				goto continue
+			end
 			local d0 = r * 7 - lead + 1 -- the day number in monday's column (may spill into the next / last month)
 			local wk = os.date("%V", os.time({ year = y, month = m, day = d0, hour = 12 }))
 			local cells, today_c = {}, nil
@@ -912,6 +943,8 @@ do
 			local body = table.concat(row)
 			if today_c then body = "<span background='#141026'>" .. body .. "</span>" end
 			lines[#lines + 1] = fg(today_c and C.accent or "#3a4258", wk) .. body
+			if settled and not today_c then cal_cache.rows[r] = lines[#lines] end
+			::continue::
 		end
 		-- footer: how far through the month / which month you've scrolled to
 		if cur then
@@ -971,6 +1004,16 @@ do
 	_td.layout = wibox.widget({
 		{ title_tb, gap(top_tb), gap(mid_head), mid_tb, bottom, layout = wibox.layout.fixed.vertical },
 		strategy = "exact", width = math.ceil((W + 1) * CHW) + 2, -- one spare cell so nothing wraps
+		widget = wibox.container.constraint,
+	})
+	_td.calendar = _td.layout
+	_td.market = require("configuration.market_panel")(C, FONT)
+	_td.market.widget.visible = false
+	_td.tabs = wibox.layout.flex.horizontal()
+	_td.tabs.spacing = 6
+	_td.layout = wibox.widget({
+		{ _td.tabs, _td.calendar, _td.market.widget, spacing = 7, layout = wibox.layout.fixed.vertical },
+		strategy = "exact", width = math.ceil((W + 1) * CHW) + 2,
 		widget = wibox.container.constraint,
 	})
 
@@ -1175,18 +1218,47 @@ _td.group = interactive(wibox.widget({
 do
 	local pop = new_popup(_td.layout)
 	_td.pop = pop
+	local page, tabs = "today", {}
 	local anim = gears.timer({ timeout = 1 / 30, callback = function()
 		if not pop.visible then return end
 		_td.render(false)
 	end })
+	local function activity(open)
+		_td.market.set_open(open and page == "markets")
+		if open and page == "today" then
+			if not anim.started then anim:start() end
+		elseif anim.started then anim:stop() end
+	end
+	local function select(next_page)
+		page = next_page
+		_td.calendar.visible = page == "today"
+		_td.market.widget.visible = page == "markets"
+		for key, tab in pairs(tabs) do
+			tab.bg.bg = key == page and "#241c40" or "#101018"
+			tab.label:set_markup(fg(key == page and C.lavender or C.muted, "[ " .. key .. " ]"))
+		end
+		activity(pop.visible)
+		if pop.visible and page == "today" then _td.render(true) end
+	end
+	for _, key in ipairs({ "today", "markets" }) do
+		local tb = textbox()
+		tb.align = "center"
+		local bg = wibox.widget({ tb, widget = wibox.container.background })
+		bg:connect_signal("button::press", function(_, _, _, button)
+			if button == 1 and page ~= key then TW.snd.play("tick", 0.04); select(key) end
+		end)
+		_td.tabs:add(bg)
+		tabs[key] = { bg = bg, label = tb }
+	end
+	select("today")
 	attach_popup({ _td.group }, pop, {
 		-- no calendar wipe on open: it only plays when you scroll to another month
-		on_show = function() _cal_offset = 0; anim:again() end,
-		on_hide = function() anim:stop() end,
-		refresh = function() _td.render(true) end,
+		on_show = function() _cal_offset = 0; activity(true) end,
+		on_hide = function() activity(false) end,
+		refresh = function() if page == "today" then _td.render(true) end end,
 	})
 	local function month(d) TW.snd.play("tick", 0.04); _cal_offset = d == 0 and 0 or _cal_offset + d; _td.reveal(); _td.render(true) end
-	pop:buttons(gears.table.join(
+	_td.calendar:buttons(gears.table.join(
 		awful.button({}, 1, function() month(0) end),
 		awful.button({}, 3, function() update_weather() end),
 		awful.button({}, 4, function() month(-1) end),
@@ -1327,11 +1399,16 @@ awful.spawn.easy_async({ "getconf", "PAGESIZE" }, function(out)
 	TW.proc_page_size = tonumber(out) or TW.proc_page_size
 end)
 function TW.proc_sample(done)
-	if TW.proc_reading then return end
-	TW.proc_reading = true
+	if TW.proc_reading then
+		if done then TW.proc_reading[#TW.proc_reading + 1] = done end
+		return
+	end
+	TW.proc_reading = { done }
 	-- stat lines, then "@@", then "<owner uid> /proc/<pid>" (who may signal it)
 	awful.spawn.easy_async_with_shell("cat /proc/[0-9]*/stat 2>/dev/null; echo @@; stat -c '%u %n' /proc/[0-9]* 2>/dev/null", function(out)
-		TW.proc_reading = false
+		local callbacks = TW.proc_reading
+		TW.proc_reading = nil
+		local ranking = #callbacks > 0
 		local t = now()
 		local cur = {}
 		local stats, owners = out:match("^(.-)@@\n(.*)$")
@@ -1360,19 +1437,21 @@ function TW.proc_sample(done)
 		end
 		local prev = TW.proc_prev
 		local dt = prev and t - prev.t or 0
-		local cpu, mem = {}, {}
+		local cpu, mem = ranking and {}, ranking and {}
+		local cpu_scale = dt * math.max(1, _cpu_cores)
 		for pid, proc in pairs(cur) do
 			local old = prev and prev.processes[pid]
 			if old and old.start == proc.start then
-				proc.cpu = dt >= 0.2 and math.max(0, proc.ticks - old.ticks) / dt / math.max(1, _cpu_cores) or old.cpu
+				proc.cpu = dt >= 0.2 and math.max(0, proc.ticks - old.ticks) / cpu_scale or old.cpu
 			end
 			if pid == TW.awesome_pid then TW.awesome_proc = proc
-			elseif not proc.killable or TW.is_killed(pid, proc.name) then -- left out of the rankings
-			elseif proc.cpu and proc.cpu > 0 then cpu[proc.name] = (cpu[proc.name] or 0) + proc.cpu end
-			if proc.killable and not TW.is_killed(pid, proc.name) and proc.rss > 0 then mem[proc.name] = (mem[proc.name] or 0) + proc.rss / 1073741824 end
+			elseif ranking and proc.killable and not TW.is_killed(pid, proc.name) then
+				if proc.cpu and proc.cpu > 0 then cpu[proc.name] = (cpu[proc.name] or 0) + proc.cpu end
+				if proc.rss > 0 then mem[proc.name] = (mem[proc.name] or 0) + proc.rss / 1073741824 end
+			end
 		end
 		if not prev or dt >= 0.2 then TW.proc_prev = { t = t, processes = cur } end
-		if not done then return end
+		if not ranking then return end
 		local function top(groups)
 			local list = {}
 			for name, val in pairs(groups) do list[#list + 1] = { name = name, val = val } end
@@ -1380,7 +1459,8 @@ function TW.proc_sample(done)
 			for i = #list, 6, -1 do list[i] = nil end
 			return list
 		end
-		done(dt >= 0.2 and top(cpu) or nil, top(mem), cur)
+		local top_cpu, top_mem = dt >= 0.2 and top(cpu) or nil, top(mem)
+		for _, callback in ipairs(callbacks) do gears.protected_call(callback, top_cpu, top_mem, cur) end
 	end)
 end
 -- keep a recent snapshot around while the window is closed (every 10 s; it only has to
@@ -2186,18 +2266,10 @@ local function update_netinfo(done)
 end
 gears.timer({ timeout = 10, call_now = true, autostart = true, callback = function() update_netinfo() end })
 -- NetworkManager tells us the moment anything changes; re-read shortly after (debounced)
-;(function()
+do
 	local debounce = gears.timer({ timeout = 0.4, single_shot = true, callback = function() update_netinfo() end })
-	local function follow()
-		awful.spawn.easy_async({ "pkill", "--full", "--uid", os.getenv("USER"), "^nmcli monitor --awesome-bar" }, function()
-			awful.spawn.with_line_callback({ "bash", "-c", "exec -a 'nmcli monitor --awesome-bar' nmcli monitor" }, {
-				stdout = function() debounce:again() end,
-				exit = function() gears.timer.start_new(5, function() follow(); return false end) end,
-			})
-		end)
-	end
-	follow()
-end)()
+	TW.follow({ "nmcli", "monitor" }, function() debounce:again() end, 5)
+end
 -- the arrows, drawn over the readout: each lit by a band of light running through it
 local netwidget
 do
@@ -2918,7 +2990,7 @@ local _vol_dragging = false
 local _vol_hovering, _vol_skip_slider = false, false
 local VOL_HOVER_CELLS = 20
 
-local VOL_RED, VOL_WHITE, VOL_ORANGE, VOL_BOOST = "#ff879b", "#f2f5fb", "#f5933d", "#ff5470"
+local VOL_RED, VOL_WHITE, VOL_ORANGE, VOL_BOOST = C.red, "#f2f5fb", "#f5933d", C.red
 -- red (0 / muted) → white (30–60) → orange (80+), smoothly blended in between
 -- shared by the volume and mic bars
 -- red (0) → white (30–85) → `high` at 100 → redder past 100. Volume's `high` is orange, the mic's green.
@@ -3231,20 +3303,18 @@ awesome.connect_signal("widget::volume", function()
 	show_vol_overlay()
 end)
 
-local _vol_subscribed = false
-local function subscribe_volume()
-	if _vol_subscribed then return end
-	_vol_subscribed = true
-	awful.spawn.easy_async({ "pkill", "--full", "--uid", os.getenv("USER"), "^pactl subscribe" }, function()
-		awful.spawn.with_line_callback(
-			{ "sh", "-c", "LANG=C pactl subscribe 2>/dev/null | grep --line-buffered \"on sink #\\|on server\\|on source #\"" },
-			{ stdout = function(line)
-				if line:find("on source #") then MIC.check_mute(); return end
-				emit_volume()
-				if line:find("server") then update_sink_name() end
-			end }
-		)
-	end)
+do
+	local sink_changed = gears.timer({ timeout = 0.04, single_shot = true, callback = emit_volume })
+	local source_changed = gears.timer({ timeout = 0.04, single_shot = true, callback = MIC.check_mute })
+	TW.follow({ "env", "LC_ALL=C", "/usr/bin/pactl", "subscribe" }, function(line)
+		if line:find("on source #", 1, true) then source_changed:again()
+		elseif line:find("on sink #", 1, true) then sink_changed:again()
+		elseif line:find("on server", 1, true) then
+			update_sink_name()
+			sink_changed:again()
+			source_changed:again()
+		end
+	end, 3)
 end
 
 local vol_buttons = gears.table.join(
@@ -3267,7 +3337,6 @@ _vol_bar_tb:buttons(gears.table.join(
 ))
 emit_volume()
 update_sink_name()
-subscribe_volume()
 
 -- volume + mic share one hover target on the bar
 MIC.volgroup = wibox.widget({ interactive(volwidget), interactive(MIC.box, 0), layout = wibox.layout.fixed.horizontal })
@@ -3727,11 +3796,12 @@ function _np_faded:after_draw_children(_, cr, w, h)
 	cr:fill()
 end
 -- on the bar: controls + scrolling text only (player, progress and length live in the hover card)
+_np.controls = wibox.widget({
+	interactive(_np_prev, 3), interactive(_np_toggle, 3), interactive(_np_next, 3),
+	spacing = 1, layout = wibox.layout.fixed.horizontal,
+})
 local nowplaying = wibox.widget({
-	{
-		interactive(_np_prev, 3), interactive(_np_toggle, 3), interactive(_np_next, 3),
-		spacing = 1, layout = wibox.layout.fixed.horizontal,
-	},
+	_np.controls,
 	_np_faded,
 	spacing = 6,
 	layout = wibox.layout.fixed.horizontal,
@@ -3888,9 +3958,20 @@ local function np_render_progress()
 end
 -- idle: a still "nothing is playing rn...", with only a faint band of light passing over it now and then
 local IDLE_TXT = chars("nothing is playing rn...")
+_np.idle_plain = fg(C.faint, "nothing is playing rn...")
 local function np_render_idle()
 	if _np.status ~= "" then if _np.idle_timer.started then _np.idle_timer:stop() end; return end
 	local band = (now() * 3) % (#IDLE_TXT + 24) - 6 -- light crosses at 3 cells/s, then rests off the text
+	if band >= #IDLE_TXT + 3 or band <= -2 then
+		_np_text:set_markup(_np.idle_plain)
+		local cells_until_visible = band <= -2 and (-2 - band) or (#IDLE_TXT + 22 - band)
+		_np.idle_timer.timeout = math.max(0.25, cells_until_visible / 3)
+		_np.idle_timer:again()
+		return
+	elseif _np.idle_timer.timeout ~= 0.25 then
+		_np.idle_timer.timeout = 0.25
+		_np.idle_timer:again()
+	end
 	local base, lit = C.faint, lerp_hex(C.faint, C.muted, 0.55)
 	local out, run, rc = {}, {}, nil
 	local function flush() if #run > 0 then out[#out + 1] = fg(rc, esc(table.concat(run))) end; run = {} end
@@ -3951,13 +4032,16 @@ local _np_pos_timer = gears.timer({
 		_np.tick = t
 		np_render_progress()
 		-- readings under 0.5 s are junk from such players (a new track starts our count at 0 anyway)
-		awful.spawn.easy_async({ "playerctl", "-p", _np.instance, "position" }, function(out)
+		local instance, track = _np.instance, _np.key
+		awful.spawn.easy_async({ "playerctl", "-p", instance, "position" }, function(out)
 			local p = tonumber(out)
-			if p and not _seeking and p >= 0.5 then _np.pos = p; np_render_progress() end
+			if p and not _seeking and p >= 0.5 and _np.instance == instance and _np.key == track then
+				_np.pos = p
+				np_render_progress()
+			end
 		end)
 	end,
 })
-_np_pos_timer:start()
 
 -- players sometimes drop mpris:length mid-track; keep the last known one, on disk so it
 -- survives restarts
@@ -3979,12 +4063,15 @@ local function np_apply(line)
 	for part in ((line or "") .. "\t"):gmatch("(.-)\t") do f[#f + 1] = part end
 	local status = f[1] or ""
 	if status == "" or status == "Stopped" or (f[4] or "") == "" then
+		if _np_pos_timer.started then _np_pos_timer:stop() end
+		_np.tick = nil
 		_np.status, _np.key = "", ""
 		_np.art, _np.instance, _np.pos, _np.len = "", "", 0, 0
 		np_render_all()
 		return
 	end
 	local key = (f[2] or "") .. (f[3] or "") .. (f[4] or "")
+	if not _np_pos_timer.started then _np_pos_timer:start() end
 	if key ~= _np.key then -- new track: restart scroll from the beginning
 		local first = _np.key == nil
 		_np.key, _np.pos = key, 0
@@ -4006,18 +4093,9 @@ local function np_query()
 		np_apply((out:gsub("\n.*", "")))
 	end)
 end
--- follow metadata/status changes; restart the follower if it ever exits
-local function np_follow()
-	awful.spawn.easy_async({ "pkill", "--full", "--uid", os.getenv("USER"), "^playerctl --follow metadata --format \\{\\{status" }, function()
-		awful.spawn.with_line_callback({ "playerctl", "--follow", "metadata", "--format", NP_FORMAT }, {
-			stdout = function(line) np_apply(line) end,
-			exit = function() gears.timer.start_new(3, function() np_follow(); return false end) end,
-		})
-	end)
-end
 np_render_all()
 np_query()
-np_follow()
+TW.follow({ "playerctl", "--follow", "metadata", "--format", NP_FORMAT }, np_apply, 3)
 
 local function pctl(...)
 	local args = { "playerctl" }
@@ -4548,7 +4626,7 @@ make_draggable(_card_seek, CARD_CELLS, function(f, final)
 	np_render_progress()
 	if final then pctl("position", string.format("%.2f", _np.pos)) end
 end, _np_card)
-attach_popup({ nowplaying }, _np_card, {
+attach_popup({ _np.controls, _np_faded }, _np_card, {
 	on_show = function()
 		_cd._t_last = nil
 		_cd.tilt_timer:again()
@@ -4703,7 +4781,8 @@ local systray = (function() -- own function scope, so its locals don't count tow
 		btn:set_markup("<span font_desc='JetBrainsMono Nerd Font 9.5' foreground='"
 			.. (open and C.accent or (n == 0 and C.empty or C.text)) .. "'>" .. (open and "\u{f0d8}" or "\u{f0d7}") .. "</span>")
 	end
-	gears.timer({ timeout = 2, call_now = true, autostart = true, callback = update_btn })
+	awesome.connect_signal("systray::update", update_btn)
+	update_btn()
 	local button = interactive(wibox.widget({ btn, left = 2, right = 2, widget = wibox.container.margin }), 2)
 
 	-- One bracketed strip: SLOTS empty placeholder wells, with the native tray drawn over
@@ -4816,19 +4895,16 @@ local systray = (function() -- own function scope, so its locals don't count tow
 		return "streamer · off", C.muted, "\u{f05f9}"
 	end, function() TW.stm.toggle() end, true)
 	awesome.connect_signal("streamer::changed", function() TW.streamer_tile._paint() end)
-	-- 2 × 3: runr · clip / snap · pick / updt · vido, each row splitting the width evenly
+	-- 3 × 2: runr · clip · snap / pick · updt · vido, each row splitting the width evenly
 	local tools_row = wibox.widget({
 		{
 			tool_tile("\u{f135}", C.cyan, "runr", function() require("configuration.launcher").open() end),
 			tool_tile("\u{f0ea}", C.lavender, "clip", function() require("configuration.clip_ui").open() end),
-			spacing = 6, layout = wibox.layout.flex.horizontal,
-		},
-		{
 			tool_tile("\u{f030}", C.accent, "snap", function() require("configuration.shot").start() end),
-			tool_tile("\u{f1fb}", C.pink, "pick", function() require("configuration.picker").start() end),
 			spacing = 6, layout = wibox.layout.flex.horizontal,
 		},
 		{
+			tool_tile("\u{f1fb}", C.pink, "pick", function() require("configuration.picker").start() end),
 			tool_tile("\u{f01da}", C.green, "updt", function() require("configuration.updt").open() end),
 			tool_tile("\u{f03d}", C.red, "vido", function() require("configuration.vido").toggle() end),
 			spacing = 6, layout = wibox.layout.flex.horizontal,
