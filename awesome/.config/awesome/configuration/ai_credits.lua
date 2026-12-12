@@ -1,244 +1,390 @@
+-- ── AI usage card (the ✦ on the bar) ─────────────────────────────────────────────────────
+-- Claude Code · Codex · opencode, each with its plan next to its name:
+--   ✦  ai usage ─────────────────────────── 2m  [↻ refresh]
+--   ◆ Claude Code · Pro                                   ●
+--     5-hour  [███████████░░░] 89% left  3h 12m
+--     weekly  [█████████████░] 98% left  fri 18:00
+--     models  sonnet 96% · opus 100%
+--   …
+-- Layout is fixed: every provider owns exactly four lines, built once and only re-labelled,
+-- and the card has a fixed width. Refreshing / loading / errors never add, remove or resize
+-- anything: the card can't jump or flicker. Bars and percentages tween to new values, sweep
+-- in when the card opens, and shimmer while a refresh runs.
 local awful = require("awful")
 local gears = require("gears")
 local wibox = require("wibox")
+local GLib = require("lgi").GLib
 local comp = require("configuration.wibox_components")
 local json = require("lain.util.dkjson")
 
 local C, H = comp.colors, comp.helpers
-local fg, esc = comp.fg, comp.esc
+local fg, esc, ic = comp.fg, comp.esc, comp.ic
+local lerp = H.lerp_hex
 local SCRIPT = gears.filesystem.get_configuration_dir() .. "scripts/ai_credits.py"
 local CACHE_TTL = 300
 local ASSET_DIR = gears.filesystem.get_configuration_dir() .. "assets/ai"
+local function now() return GLib.get_monotonic_time() / 1e6 end
+local function ease(t) t = math.max(0, math.min(1, t)); return 1 - (1 - t) ^ 3 end
+
+local W = 47 -- card width in characters
+local CELLS = 14 -- bar cells
+local SPIN = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 
 local providers = {
-	{ id = "codex", name = "Codex", accent = "#46d6a7", icon = ASSET_DIR .. "/openai.png" },
 	{ id = "claude", name = "Claude Code", accent = "#e79578", icon = ASSET_DIR .. "/claude.png" },
+	{ id = "codex", name = "Codex", accent = "#46d6a7", icon = ASSET_DIR .. "/openai.png" },
+	{ id = "opencode", name = "opencode", accent = "#b4a2ff", glyph = "\u{f121}" },
 }
-local window_names = { ["5h"] = "5-hour", ["7d"] = "Weekly" }
-local LABEL_CELLS = 10
+local LABEL = { ["5h"] = "5-hour", ["7d"] = "weekly" }
 
-local function text(markup)
-	return wibox.widget({
-		markup = markup,
-		font = comp.font,
-		valign = "center",
-		widget = wibox.widget.textbox,
+-- ── text helpers ──
+local probe = wibox.widget({ font = comp.font, text = string.rep("x", 20), widget = wibox.widget.textbox })
+local pw20, LH = probe:get_preferred_size(screen.primary)
+local CHW = pw20 / 20
+local function line()
+	local t = H.textbox()
+	t.forced_height = LH -- one line, always: long text is cut, never wrapped onto a second
+	t.ellipsize, t.wrap = "end", "char"
+	return t
+end
+local pad = H.pad
+local function money(v) return v >= 100 and string.format("$%.0f", v) or string.format("$%.2f", v) end
+local function tokens(n)
+	n = tonumber(n) or 0
+	if n >= 1e6 then return string.format("%.1fm", n / 1e6) end
+	if n >= 1e3 then return string.format("%.0fk", n / 1e3) end
+	return tostring(math.floor(n))
+end
+local function until_text(ts)
+	ts = tonumber(ts)
+	if not ts or ts <= 0 then return "" end
+	local d = math.floor(ts - os.time())
+	if d <= 0 then return "now" end
+	if d < 3600 then return math.ceil(d / 60) .. "m" end
+	if d < 86400 then return string.format("%dh %02dm", d // 3600, d % 3600 // 60) end
+	return os.date("%a %H:%M", math.floor(ts)):lower()
+end
+local function ago(ts)
+	if not ts then return "" end
+	local d = os.time() - ts
+	if d < 60 then return "now" elseif d < 3600 then return math.floor(d / 60) .. "m"
+	elseif d < 86400 then return math.floor(d / 3600) .. "h" end
+	return math.floor(d / 86400) .. "d"
+end
+
+-- ── state ──
+local state = { providers = {}, loading = false, pending = {} }
+local rows_anim = {} -- every animated bar, keyed by provider..index: { cur, from, target, t0, dur }
+local fades = {}     -- lines fading up while the card opens: { widget, t0 }
+local clock -- the one animation clock (runs only while something moves)
+
+-- a bar's displayed value tweens toward its target
+local function tween(key, target, delay)
+	local r = rows_anim[key]
+	if not r then r = { cur = 0 }; rows_anim[key] = r end
+	if r.target == target and not delay then return end
+	r.from, r.target, r.t0, r.dur = r.cur, target, now() + (delay or 0), 0.6
+	clock:again()
+end
+local function shown(key) local r = rows_anim[key]; return r and r.cur or 0 end
+
+-- ── the card's widgets (built once) ──
+local sections = {}
+local body = wibox.layout.fixed.vertical()
+for i, p in ipairs(providers) do
+	local icon = p.icon and wibox.widget({ image = p.icon, resize = true, forced_width = 14, forced_height = 14, widget = wibox.widget.imagebox })
+		or wibox.widget({ markup = ic(p.glyph, p.accent), font = comp.font, widget = wibox.widget.textbox })
+	local name, status = line(), line()
+	H.title_fx(name)
+	status.align = "right"
+	status.forced_width = math.ceil(2 * CHW)
+	local head = wibox.widget({
+		{ { icon, valign = "center", widget = wibox.container.place }, name, spacing = 6, layout = wibox.layout.fixed.horizontal },
+		nil, status, expand = "inside", layout = wibox.layout.align.horizontal,
 	})
+	local s = { p = p, head = head, name = name, status = status, rows = { line(), line(), line() } }
+	sections[p.id] = s
+	if i > 1 then body:add(wibox.container.margin(H.hline(), 0, 0, 1, 1)) end
+	local sec = wibox.layout.fixed.vertical(head)
+	for _, r in ipairs(s.rows) do sec:add(wibox.container.margin(r, math.ceil(2 * CHW), 0, 0, 0)) end
+	-- each provider wipes in on its own when its numbers land (the cards' opening effect)
+	s.lock = comp.TW.size_lock(sec)
+	body:add(s.lock)
 end
 
-local function stack(spacing)
-	return wibox.widget({ spacing = spacing, layout = wibox.layout.fixed.vertical })
-end
-
-local function split(left, right)
-	return wibox.layout.align.horizontal(left, nil, right)
-end
-
--- Draw the statusbar sparkle independently from font glyph coverage.
-local function sparkle_icon()
-	local icon = wibox.widget.base.make_widget(nil, nil, { enable_properties = true })
-	icon.forced_width, icon.forced_height = 18, 18
-	local function sparkle(cr, x, y, radius)
-		local inset = radius * 0.29
-		cr:move_to(x, y - radius)
-		cr:line_to(x + inset, y - inset)
-		cr:line_to(x + radius, y)
-		cr:line_to(x + inset, y + inset)
-		cr:line_to(x, y + radius)
-		cr:line_to(x - inset, y + inset)
-		cr:line_to(x - radius, y)
-		cr:line_to(x - inset, y - inset)
-		cr:close_path()
-	end
-	function icon:draw(_, cr, width, height)
-		cr:translate((width - 18) / 2, (height - 18) / 2)
-		cr:set_source(gears.color(C.bright))
-		sparkle(cr, 7, 10, 5.75)
-		sparkle(cr, 14, 4, 3.25)
-		sparkle(cr, 15, 13, 2)
-		cr:fill()
-	end
-	return icon
-end
-
-local function reset_text(value)
-	local timestamp = tonumber(value)
-	if not timestamp or timestamp <= 0 then return nil end
-	return os.date("Resets %a %H:%M", math.floor(timestamp))
-end
-
-local function window_row(window, palette)
-	local used = tonumber(window.used_percent)
-	if not used then return nil end
-	local remaining = 100 - math.max(0, math.min(100, used))
-	local exhausted = remaining <= 0
-	local accent = exhausted and C.red or palette.accent
-	local title = window_names[window.label] or window.label or "Usage"
-	local label_color = exhausted and C.red or C.muted
-	local markup = fg(label_color, esc(H.pad(title, LABEL_CELLS))) .. " "
-		.. H.bar(remaining, accent, 14) .. "  "
-		.. fg(accent, string.format("%3d%%", math.floor(remaining + 0.5))) .. fg(label_color, " left")
-	local reset = reset_text(window.resets_at)
-	if reset then
-		local reset_color = exhausted and C.red or C.muted
-		markup = markup .. "\n" .. string.rep(" ", LABEL_CELLS + 1) .. fg(reset_color, esc(reset))
-	end
-	return text(markup)
-end
-
-local function add_detail(layout, label, value)
-	layout:add(split(text(fg(C.muted, label)), text(fg(C.bright, esc(value)))))
-end
-
-local function provider_icon(path)
-	return wibox.widget({
-		image = path,
-		resize = true,
-		forced_width = 14,
-		forced_height = 14,
-		widget = wibox.widget.imagebox,
-	})
-end
-
-local function provider_section(palette, data, loading)
-	local name = wibox.widget({
-		provider_icon(palette.icon),
-		text(fg(palette.accent, "[ <b>" .. palette.name .. "</b> ]")),
-		spacing = 5,
-		layout = wibox.layout.fixed.horizontal,
-	})
-	local plan = data and data.plan and text(fg(C.muted, esc(data.plan)))
-	local rows = stack(3)
-	rows:add(split(name, plan))
-
-	if loading then
-		rows:add(text(fg(C.muted, "Refreshing usage…")))
-		for _, label in ipairs({ "5-hour", "Weekly" }) do
-			local placeholder = fg(C.muted, esc(H.pad(label, LABEL_CELLS))) .. " "
-				.. H.bar(52, C.muted, 14) .. "  " .. fg(C.muted, "···")
-			rows:add(text(placeholder))
-		end
-	elseif not data then
-		rows:add(text(fg(C.muted, loading and "Reading usage…" or "Usage unavailable")))
-	elseif data.ok then
-		local windows = data.windows or {}
-		local weekly_reset
-		for _, window in ipairs(windows) do
-			if window.label == "7d" and tonumber(window.used_percent) and tonumber(window.used_percent) >= 100 then
-				weekly_reset = window.resets_at
-			end
-		end
-		for _, window in ipairs(windows) do
-			if weekly_reset and window.label == "5h" then
-				window = { label = window.label, used_percent = 100, resets_at = weekly_reset }
-			end
-			local row = window_row(window, palette)
-			if row then rows:add(row) end
-		end
-		if #windows == 0 then rows:add(text(fg(C.muted, "No usage windows reported"))) end
-
-		local extra = data.extra_usage
-		local details = stack(1)
-		if extra and extra.is_enabled and extra.used_credits ~= nil and extra.monthly_limit ~= nil then
-			add_detail(details, "Monthly extra usage", extra.used_credits .. " / " .. extra.monthly_limit)
-		end
-		if #details.children > 0 then rows:add(details) end
-		if data.stale_error then
-			rows:add(text(fg(C.muted, esc(data.stale_error .. " · showing last reading"))))
-		end
-	else
-		local message = text(fg(C.muted, esc(data.error or "Usage unavailable")))
-		message.wrap = "word_char"
-		message.ellipsize = "none"
-		rows:add(message)
-	end
-
-	return rows
-end
-
-local state = { providers = {}, loading = false }
-local sections = stack(0)
-local refresh_label = text(fg(C.lavender, "[ refresh ]"))
+-- title row: ✦ ai usage ──────── 2m [↻ refresh]  (the button's two faces are the same width)
+local title, age = line(), line()
+title:set_markup(fg("#ffffff", "✦") .. "  " .. fg(C.bright, "<b>ai usage</b>") .. " ")
+age.align = "right"
+age.forced_width = math.ceil(5 * CHW)
+local refresh_label = line()
+refresh_label.forced_width = math.ceil(12 * CHW)
+refresh_label.align = "center"
 local refresh_button = comp.interactive(refresh_label, 0)
-local title = text(fg(C.bright, "<b>Usage limits</b>"))
-local content = stack(0)
-content:add(split(title, refresh_button))
-content:add(H.hline())
-content:add(sections)
-
-local probe = text(string.rep("x", 40))
+local content = wibox.widget({
+	{ title, H.hline(), { age, refresh_button, spacing = 4, layout = wibox.layout.fixed.horizontal },
+		expand = "inside", layout = wibox.layout.align.horizontal },
+	wibox.container.margin(H.hline(), 0, 0, 0, 2),
+	body,
+	layout = wibox.layout.fixed.vertical,
+})
 local popup = H.new_popup(wibox.widget({
-	content,
-	strategy = "exact",
-	width = probe:get_preferred_size(screen.primary),
-	widget = wibox.container.constraint,
+	content, strategy = "exact", width = math.ceil(W * CHW) + 2, widget = wibox.container.constraint,
 }))
 
-local function render_sections()
-	sections:reset()
-	for index, palette in ipairs(providers) do
-		if index > 1 then sections:add(H.hline()) end
-		sections:add(provider_section(palette, state.providers[palette.id], state.loading))
+-- ── rendering (only markup changes, never the widget tree) ──
+local function kv(label, value) return fg(C.muted, pad(label, 7)) .. " " .. value end
+local function bar_row(key, label, used, reset, accent, dim)
+	local left = 100 - math.max(0, math.min(100, used))
+	local v = shown(key)
+	local out = left <= 0
+	local col = dim and lerp(accent, "#000000", 0.45) or out and C.red or accent
+	local shimmer = state.loading and v > 0 and (math.floor(now() * 18) % (CELLS + 8)) + 1 or nil
+	local m = fg(out and C.red or C.muted, pad(label, 7)) .. " " .. H.bar(v, col, CELLS, nil, shimmer) .. " "
+		.. fg(col, string.format("%3d%%", math.floor(v + 0.5))) .. fg(out and C.red or C.muted, " left")
+	local r = until_text(reset)
+	if r ~= "" then m = m .. "  " .. fg(out and lerp(C.red, "#000000", 0.15) or C.empty, esc(r)) end
+	return m, left
+end
+
+local renders = {}
+-- claude / codex: two quota windows + one line of detail
+local function quota(s, data, third)
+	local p = s.p
+	local windows = {}
+	for _, w in ipairs(data and data.windows or {}) do windows[w.label] = w end
+	local weekly, five = windows["7d"], windows["5h"]
+	-- the weekly limit's spent: the 5-hour window can't help, show it empty until the weekly reset
+	if weekly and five and (tonumber(weekly.used_percent) or 0) >= 100 then
+		five = { label = "5h", used_percent = 100, resets_at = weekly.resets_at }
 	end
+	local stale = data and data.stale_error
+	for i, w in ipairs({ five or false, weekly or false }) do
+		local key = p.id .. i
+		if w then
+			local m, left = bar_row(key, LABEL[w.label], tonumber(w.used_percent) or 0, w.resets_at, p.accent, stale)
+			tween(key, left)
+			s.rows[i]:set_markup(m)
+		else
+			tween(key, 0)
+			s.rows[i]:set_markup(kv(i == 1 and "5-hour" or "weekly", H.bar(0, C.faint, CELLS) .. fg(C.faint, "    —")))
+		end
+	end
+	s.rows[3]:set_markup(stale and kv("stale", fg(C.yellow, esc(stale))) or third)
+end
+renders.claude = function(s, d)
+	local parts = {}
+	for _, w in ipairs(d and d.windows or {}) do
+		local model = w.label:match("^(%a+) 7d$")
+		if model then
+			local left = 100 - math.floor((tonumber(w.used_percent) or 0) + 0.5)
+			parts[#parts + 1] = fg(C.text, model:lower()) .. " " .. fg(left <= 0 and C.red or C.muted, left .. "%")
+		end
+	end
+	local extra = d and d.extra_usage
+	local third
+	if extra and extra.is_enabled and extra.used_credits and extra.monthly_limit then
+		third = kv("extra", fg(C.text, esc(extra.used_credits .. " / " .. extra.monthly_limit)) .. fg(C.muted, " this month"))
+	elseif #parts > 0 then third = kv("models", table.concat(parts, fg(C.empty, " · ")))
+	else third = kv("extra", fg(C.empty, d and "off" or "—")) end
+	quota(s, d, third)
+end
+renders.codex = function(s, d)
+	local c = d and d.credits
+	local third
+	if c and c.unlimited then third = kv("credits", fg(C.green, "unlimited"))
+	elseif c then
+		third = kv("credits", fg(C.text, esc(c.balance or "0")) .. ((tonumber(d.reset_credits) or 0) > 0
+			and fg(C.muted, " · " .. d.reset_credits .. " resets") or ""))
+	else third = kv("credits", fg(C.empty, "—")) end
+	quota(s, d, third)
+end
+-- opencode has no quota, so its lines read as activity, in the same columns as the quotas:
+--   today   [██████░░░░░░░░] $0.07 · 15 steps     (bar: today against your busiest day)
+--   7 days  [▁▁██      ▁▁▃▃] $0.72 · 237 steps    (steps per day, oldest → today)
+--   model   [█████░] 85% deepseek-v4.1-flash-free
+local SPARK = { " ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" }
+renders.opencode = function(s, d)
+	local acc = s.p.accent
+	local edge = lerp(acc, "#000000", 0.55)
+	local days = d and d.days or {}
+	local peak = 1
+	for _, v in ipairs(days) do peak = math.max(peak, v) end
+	local today, week = d and d.periods and d.periods[1], d and d.periods and d.periods[2]
+	local function tail(per)
+		return per and (fg(C.bright, money(per.cost)) .. fg(C.empty, " · ") .. fg(C.text, per.steps) .. fg(C.muted, " steps"))
+			or fg(C.empty, "—")
+	end
+	-- today: a bar like the quotas', against the busiest day of the week
+	local pct = today and math.min(100, (today.steps or 0) / peak * 100) or 0
+	tween("opencode1", pct)
+	s.rows[1]:set_markup(kv("today", H.bar(shown("opencode1"), acc, CELLS) .. " " .. tail(today)))
+	-- 7 days: a sparkline in the bar's frame, two cells a day, today brightest; it grows in
+	-- with the card's opening sweep
+	tween("opencode2", 100)
+	local grow = shown("opencode2") / 100
+	local cells = {}
+	for k = 1, 7 do
+		local v = (days[k] or 0) / peak * grow
+		local lvl = v <= 0 and 1 or math.max(2, math.floor(v * 8 + 0.5) + 1)
+		local col = k == 7 and acc or lerp(acc, "#000000", 0.45 - 0.05 * k)
+		cells[#cells + 1] = fg(lvl == 1 and lerp(acc, "#000000", 0.78) or col, lvl == 1 and "▁▁" or SPARK[lvl]:rep(2))
+	end
+	s.rows[2]:set_markup(kv("7 days", fg(edge, "[") .. table.concat(cells) .. fg(edge, "]") .. " " .. tail(week)))
+	local top = d and d.top
+	s.rows[3]:set_markup(top and top.model and kv("model", H.bar(top.share or 0, lerp(acc, C.cyan, 0.35), 6) .. " "
+		.. fg(C.muted, string.format("%3d%%", top.share or 0)) .. " " .. fg(acc, esc(top.model)))
+		or kv("model", fg(C.empty, "—")))
+end
+
+local function spinner() return SPIN[math.floor(now() * 12) % #SPIN + 1] end
+local function render()
+	for _, p in ipairs(providers) do
+		local s, d = sections[p.id], state.providers[p.id]
+		local plan = d and d.plan
+		s.name:set_markup(fg(p.accent, "<b>" .. esc(p.name) .. "</b>") .. (plan and (fg(C.empty, " · ") .. fg(C.muted, esc(plan))) or ""))
+		local st
+		if state.loading then st = fg(p.accent, spinner())
+		elseif not d then st = fg(C.empty, "·")
+		elseif d.ok and not d.stale_error then st = fg(lerp(C.green, "#000000", 0.25), "●")
+		elseif d.stale_error then st = fg(C.yellow, "●")
+		else st = fg(C.red, "●") end
+		s.status:set_markup(st)
+		-- still being fetched: a shimmering placeholder per line (like the storage scan)
+		if state.pending[p.id] then
+			for i, r in ipairs(s.rows) do r:set_markup(comp.TW.shimmer(({ 36, 31, 25 })[i], i * 4 + #p.id)) end
+		-- an error with nothing to show: the message takes the first line, the rest stays put
+		elseif d and not d.ok and (p.id == "claude" or p.id == "codex") and not d.windows then
+			renders[p.id](s, nil)
+			s.rows[1]:set_markup(kv("error", fg(C.red, esc(d.error or "unavailable"))))
+		else
+			renders[p.id](s, d)
+		end
+	end
+	age:set_markup(fg(C.empty, state.updated_at and ago(state.updated_at) or ""))
+	refresh_label:set_markup(state.loading and fg(C.lavender, "[" .. spinner() .. " loading]")
+		or fg(C.lavender, "[↻ refresh]"))
+end
+
+-- the clock: bars tween, lines fade up, spinners spin, the shimmer runs while loading;
+-- it stops itself when everything's still
+clock = gears.timer({ timeout = 1 / 60, callback = function()
+	local t, busy = now(), state.loading
+	for _, r in pairs(rows_anim) do
+		if r.t0 then
+			local k = (t - r.t0) / r.dur
+			if k >= 1 then r.cur, r.t0 = r.target, nil
+			else r.cur = r.from + (r.target - r.from) * ease(math.max(0, k)); busy = true end
+		end
+	end
+	for w, t0 in pairs(fades) do
+		local k = ease((t - t0) / 0.24)
+		w.opacity = k
+		w:emit_signal("widget::redraw_needed")
+		if k >= 1 then fades[w] = nil else busy = true end
+	end
+	if popup.visible then render() end
+	if not busy then clock:stop() end
+end })
+
+-- opening: the bars sweep in from empty one after another (the lines' own reveal is the
+-- shared card opening: placeholders, then the text wiping in)
+local function reveal()
+	local i = 0
+	for _, p in ipairs(providers) do
+		for n = 1, 2 do
+			local key = p.id .. n
+			local r = rows_anim[key]
+			if r then
+				local target = r.target or r.cur
+				r.cur, r.target = 0, nil
+				tween(key, target, 0.04 * i)
+			end
+			i = i + 1
+		end
+	end
+	clock:again()
+end
+
+-- one provider's result, as it lands; a failed claude / codex read keeps the last good
+-- numbers (marked stale) and schedules a retry
+local function accept(pr)
+	local old = state.providers[pr.id]
+	if not pr.ok and (pr.id == "claude" or pr.id == "codex") then
+		state.last_error = true
+		state.retry_after = math.max(state.retry_after or 0, tonumber(pr.retry_after) or 60)
+		if old and old.ok then old.stale_error = pr.error; pr = old end
+	elseif pr.ok then pr.stale_error = nil end
+	state.providers[pr.id] = pr
+	state.pending[pr.id] = nil
+	render()
+	local s = sections[pr.id]
+	if s and popup.visible then s.lock:reveal() end
+	clock:again()
 end
 
 local function refresh(force)
-	local now = os.time()
+	local t = os.time()
 	local ttl = state.last_error and (state.retry_after or 60) or CACHE_TTL
-	if state.retry_until and now < state.retry_until then return end
-	if state.loading or (not force and state.updated_at and now - state.updated_at < ttl) then
-		return
-	end
-	state.loading = true
-	render_sections()
-
-	local function finished(stdout, _, _, exit_code)
-		local ok, data = pcall(json.decode, stdout or "")
+	if state.retry_until and t < state.retry_until and not force then return end
+	if state.loading or (not force and state.updated_at and t - state.updated_at < ttl) then return end
+	state.loading, state.last_error, state.retry_after = true, false, nil
+	for _, p in ipairs(providers) do state.pending[p.id] = true end
+	render()
+	clock:again()
+	local function finished()
 		state.loading = false
 		state.updated_at = os.time()
-		state.last_error = exit_code ~= 0 or not ok or type(data) ~= "table" or type(data.providers) ~= "table"
-		local previous = state.providers
-		state.providers = {}
-		state.retry_after = nil
-		if state.last_error then
-			for _, palette in ipairs(providers) do
-				state.providers[palette.id] = { error = "Could not read usage" }
-			end
-		else
-			for _, provider in ipairs(data.providers) do
-				if not provider.ok then
-					state.last_error = true
-					state.retry_after = math.max(state.retry_after or 0, tonumber(provider.retry_after) or 60)
-					local old = previous[provider.id]
-					if old and old.ok then
-						old.stale_error = provider.error
-						state.providers[provider.id] = old
-					else
-						state.providers[provider.id] = provider
-					end
-				else
-					state.providers[provider.id] = provider
-				end
+		for _, p in ipairs(providers) do -- anything that never answered
+			if state.pending[p.id] then
+				state.last_error = true
+				accept({ id = p.id, ok = false, error = "could not read usage" })
 			end
 		end
 		state.retry_until = state.last_error and (state.updated_at + (state.retry_after or 60)) or nil
-		render_sections()
+		render()
+		clock:again()
 	end
-	local pid = awful.spawn.easy_async({ "python3", SCRIPT }, finished)
+	local pid = awful.spawn.with_line_callback({ "python3", SCRIPT, "--stream" }, {
+		stdout = function(l)
+			local ok, pr = pcall(json.decode, l)
+			if ok and type(pr) == "table" and pr.id and state.pending[pr.id] then accept(pr) end
+		end,
+		-- (finish once the output is fully read: the exit can arrive before the last lines)
+		output_done = finished,
+	})
 	if type(pid) == "string" then finished() end
 end
 
 refresh_button:buttons(awful.button({}, 1, function() refresh(true) end))
+render()
 H.attach_popup({}, popup, {
 	click_only = true,
-	interval = 10,
-	refresh = function() refresh(false) end,
+	interval = 1, -- (ages and countdowns tick; a fetch still only happens past the TTL)
+	on_show = function() render(); reveal() end,
+	refresh = function() refresh(false); if not clock.started then render() end end,
 })
 
-return function()
-	local button = comp.interactive(sparkle_icon(), 3)
+local M = { popup = popup, refresh = refresh, state = state } -- (testing)
+return setmetatable(M, { __call = function()
+	-- the bar's sparkle, drawn (independent of font glyph coverage)
+	local icon = wibox.widget.base.make_widget(nil, nil, { enable_properties = true })
+	icon.forced_width, icon.forced_height = 18, 18
+	local function sparkle(cr, x, y, r)
+		local i = r * 0.29
+		cr:move_to(x, y - r); cr:line_to(x + i, y - i); cr:line_to(x + r, y); cr:line_to(x + i, y + i)
+		cr:line_to(x, y + r); cr:line_to(x - i, y + i); cr:line_to(x - r, y); cr:line_to(x - i, y - i); cr:close_path()
+	end
+	function icon:draw(_, cr, width, height)
+		cr:translate((width - 18) / 2, (height - 18) / 2)
+		cr:set_source(gears.color(C.bright))
+		sparkle(cr, 7, 10, 5.75); sparkle(cr, 14, 4, 3.25); sparkle(cr, 15, 13, 2)
+		cr:fill()
+	end
+	local button = comp.interactive(icon, 3)
 	button:buttons(awful.button({}, 1, function()
 		if popup.visible then popup._close() else popup._show(button) end
 	end))
+	M.button = button
 	return button
-end
+end })

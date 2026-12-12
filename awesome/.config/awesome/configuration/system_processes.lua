@@ -5,7 +5,7 @@ local wibox = require("wibox")
 
 local process_row = require("configuration.process_row")
 local CU = require("configuration.color_util")
-local PAGE_ROWS = 6
+local PAGE_ROWS = 4
 local NAME_CHARS = 20 -- name + " #pid" never longer than this
 
 return function(h)
@@ -52,17 +52,21 @@ return function(h)
 		end
 		return next(dying) ~= nil
 	end
-	local tick = process_row.ticker(function() if render then render() end end, any_dying)
+	local tick = process_row.ticker(function() if render then render() end end,
+		function() return any_dying() or process_row.entering(rows) end)
 	local function close()
 		if grabber then awful.keygrabber.stop(grabber) end
+		local was = grabber ~= nil
 		grabber, query, offset, pending, notice = nil, "", 0, nil, nil
 		panel.popup._pinned = false
 		render()
+		if was and panel.on_mode then panel.on_mode(false) end
 	end
 	local function open()
 		if grabber then close(); return end
 		panel.popup._pinned = true
-		grabber = awful.keygrabber.run(function(_, key, event)
+		grabber = awful.keygrabber.run(function(mods, key, event)
+			if require("configuration.passkeys")(mods, key, event) then return end
 			if event ~= "press" then return end
 			if key == "Escape" then close(); return end
 			if key == "BackSpace" then
@@ -73,7 +77,10 @@ return function(h)
 			offset, pending, notice = 0, nil, nil
 			render()
 		end)
+		process_row.cascade(rows)
+		tick()
 		render()
+		if panel.on_mode then panel.on_mode(true) end
 	end
 	local title, status = text(), text()
 	local find, find_face = button("/ find", C.accent, open)
@@ -81,9 +88,15 @@ return function(h)
 	find.widget.left, find.widget.right = 0, 0
 	local results = wibox.layout.fixed.vertical()
 	local count = text()
-	local prev = button("<", C.accent, function() offset = offset - PAGE_ROWS; render() end)
-	local next_page = button(">", C.accent, function() offset = offset + PAGE_ROWS; render() end)
-	local footer = line(count, wibox.layout.fixed.horizontal(prev, next_page))
+	local function page(d)
+		local o = offset
+		offset = offset + d
+		render()
+		if offset ~= o then process_row.cascade(rows); tick() end
+	end
+	local prev = button("<", C.accent, function() page(-PAGE_ROWS) end)
+	local next_page = button(">", C.accent, function() page(PAGE_ROWS) end)
+	local pager = wibox.layout.fixed.horizontal(prev, next_page)
 	local terminate = button("terminate", CU.KILL, function()
 		local target = pending
 		if not target then return end
@@ -107,7 +120,10 @@ return function(h)
 	end)
 	local cancel = button("cancel", C.grey, function() pending = nil; render() end)
 	local confirm = wibox.layout.fixed.horizontal(terminate, cancel)
-	local prompt = line(status, confirm)
+	-- one footer line: the page count and < > normally, the kill prompt / notice in their
+	-- place while there is one (same line, so nothing moves)
+	local footer = line(wibox.widget({ count, status, layout = wibox.layout.stack }),
+		wibox.widget({ pager, confirm, layout = wibox.layout.stack }))
 
 	for i = 1, PAGE_ROWS do
 		local row = process_row(h, text)
@@ -122,17 +138,18 @@ return function(h)
 		rows[i] = row
 	end
 	results:buttons(gears.table.join(
-		awful.button({}, 4, function() offset = offset - PAGE_ROWS; render() end),
-		awful.button({}, 5, function() offset = offset + PAGE_ROWS; render() end)))
+		awful.button({}, 4, function() page(-PAGE_ROWS) end),
+		awful.button({}, 5, function() page(PAGE_ROWS) end)))
 
 	render = function()
 		local active = grabber ~= nil
-		title:set_markup(active and (fg(C.accent, "/ ") .. fg(C.bright, esc(query)) .. fg(C.accent, "▏"))
-			or "")
-		title.visible = active
+		title:set_markup(fg(C.accent, "/ ") .. fg(C.bright, esc(query)) .. fg(C.accent, "▏")
+			.. (query == "" and fg(C.faint, " type a name or pid") or ""))
 		-- same width in both states so the button doesn't jump
 		find_face:set_markup(fg(C.accent, active and "[ done ]" or "[/ find]"))
-		results.visible, footer.visible, prompt.visible = active, active, active and (pending ~= nil or notice ~= nil)
+		local prompting = pending ~= nil or notice ~= nil
+		count.visible, pager.visible = not prompting, not prompting
+		status.visible, confirm.visible = prompting, pending ~= nil
 		if not active then return end
 
 		local matches, filter = {}, query:lower()
@@ -160,8 +177,11 @@ return function(h)
 		offset = math.max(0, math.min(offset, math.max(0, (#matches - 1) // PAGE_ROWS * PAGE_ROWS)))
 		for i, row in ipairs(rows) do
 			local proc = matches[offset + i]
-			row.target, row.wrap.visible = proc, proc ~= nil
-			if proc then
+			row.target = proc
+			if not proc then
+				row.fx = nil
+				row.blank(i == 1 and #matches == 0 and (filter == "" and "reading processes…" or "no matches") or nil)
+			else
 				local d = dying[proc.pid]
 				row.fx = d and { kind = "die", t0 = d.t0 } or nil
 				row.killable = not d and proc.pid > 1 and proc.pid ~= self_pid and proc.state ~= "Z" and proc.start ~= nil
@@ -178,13 +198,13 @@ return function(h)
 		count:set_markup(fg(C.grey, #matches > 0 and string.format("%d–%d / %d", offset + 1, math.min(#matches, offset + PAGE_ROWS), #matches)
 			or (filter == "" and "reading processes…" or "· no matches ·")))
 		prev.opacity, next_page.opacity = offset > 0 and 1 or 0.35, offset + PAGE_ROWS < #matches and 1 or 0.35
-		confirm.visible = pending ~= nil
 		status:set_markup(pending and fg(CU.KILL, esc(pending.name .. " #" .. pending.pid .. "?")) or fg(C.grey, esc(notice or "")))
 	end
 
 	-- exactly the panel width: at least it, and never wider (long names can't stretch the window)
 	panel.widget = wibox.container.constraint(wibox.container.constraint(wibox.layout.fixed.vertical(
-		title, results, footer, prompt), "max", width), "min", width)
+		results, footer), "max", width), "min", width)
+	panel.title = title
 	panel.find = find
 	panel.close = close
 	panel.update = function(snapshot) processes = snapshot; if grabber then render() end end

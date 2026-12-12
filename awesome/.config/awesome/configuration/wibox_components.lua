@@ -227,6 +227,63 @@ function animate(owner, from, to, dur, apply)
 end
 end
 
+-- Title changes: when a title's text changes, the characters that changed scramble through
+-- a few glyphs and lock in left to right (~0.25 s); the ones that stayed the same don't move.
+-- TW.title_fx(textbox) patches its set_markup; the first text shows as-is.
+do
+	local GL = { "#", "%", "@", "*", "+", "=", "-", ":", "/", "|", "?", "!", "~", "$" }
+	local function split(m) -- the markup as tokens: tags kept whole, each visible char its own token
+		local toks, vis, pos = {}, {}, 1
+		while pos <= #m do
+			local c = m:sub(pos, pos)
+			local e
+			if c == "<" then e = m:find(">", pos, true) or #m; toks[#toks + 1] = { m:sub(pos, e), tag = true }
+			else
+				if c == "&" then e = m:find(";", pos, true) or pos
+				else e = pos + #(m:match("^[%z\1-\127\194-\244][\128-\191]*", pos) or c) - 1 end
+				local tok = { m:sub(pos, e) }
+				toks[#toks + 1] = tok
+				vis[#vis + 1] = tok
+			end
+			pos = e + 1
+		end
+		return toks, vis
+	end
+	function TW.title_fx(tb)
+		local set = tb.set_markup
+		local st = { _fps = 40 }
+		function tb:set_markup(m)
+			if m == st.target then return true end
+			local toks, vis = split(m)
+			local old = st.vis
+			st.target = m
+			if not old then st.vis = vis; return set(self, m) end
+			-- which characters actually changed (by position)
+			local changed, n = {}, 0
+			for i, tok in ipairs(vis) do
+				-- only letters scramble: names change, while spinners / counters / bars just update
+				if (not old[i] or old[i][1] ~= tok[1]) and tok[1]:match("^%a$") then
+					n = n + 1; changed[#changed + 1] = tok
+				end
+			end
+			st.vis = vis
+			if n == 0 then return set(self, m) end
+			local step = math.min(0.022, 0.26 / n)
+			animate(st, 0, 1, step * n + 0.06, function(p)
+				local lit = p * (n + 2)
+				for i, tok in ipairs(changed) do
+					tok.show = i > lit and GL[math.random(#GL)] or nil
+				end
+				local out = {}
+				for _, tok in ipairs(toks) do out[#out + 1] = tok.show or tok[1] end
+				set(self, p >= 1 and m or table.concat(out))
+			end)
+			return true
+		end
+		return tb
+	end
+end
+
 -- Tweened numbers: the shown value eases to each new target (~0.3 s) and, while it
 -- travels, its text is drawn a little dimmer so the new digits fade in as they land.
 function TW.new(draw, dur, fps)
@@ -461,6 +518,7 @@ local function attach_popup(objects, pop, opts)
 		-- right after opening so later content changes never make it jump
 		pop._place, pop._place_until = place, GLib.get_monotonic_time() + 300000
 		pop.y = bar and (bar.y + bar.height + TIP_GAP) or (scr.geometry.y + 40)
+		if pop._lock then pop._lock:reveal() end
 		pop.visible = true
 		TW.snd.play(opts.click_only and "open" or "peek", opts.click_only and 0.03 or 0.25)
 		gears.timer.delayed_call(place) -- real width is known once it has been laid out
@@ -507,18 +565,138 @@ local function attach_popup(objects, pop, opts)
 	end)
 	return pop
 end
-local function new_popup(widget)
-	return awful.popup({
+-- Every card sits in a size lock: it reports the largest size its content has ever needed,
+-- so nothing done inside a card (refresh, fetch, find, a row appearing / leaving, a shorter
+-- label) can ever shrink it or make it jump; the content just lays out in the space it has.
+-- opts.relock: forget that size each time the card closes (cards whose content really does
+-- change between openings, like the tray's history) — it still never changes while open.
+--
+-- It also plays the cards' opening: every line first shows a placeholder, its own text as dim
+-- character-sized blocks (a skeleton of exactly what's coming), then the real content wipes
+-- in over it left to right, line after line. Drawn from the card's own pixels each frame, so
+-- it works for any card and content that changes mid-reveal is simply revealed as it is.
+local function size_lock(child)
+	local RV_CELL_W, RV_TOTAL = 8, 0.42 -- placeholder cell width; the sweep down the card
+	local lgi = { cairo = require("lgi").cairo }
+	local w = wibox.widget.base.make_widget(nil, nil, { enable_properties = true })
+	local mw, mh = 0, 0
+	function w:fit(ctx, width, height)
+		local nw, nh = wibox.widget.base.fit_widget(self, ctx, child, width, height)
+		mw, mh = math.max(mw, nw), math.max(mh, nh)
+		return math.min(width, mw), math.min(height, mh)
+	end
+	function w:layout(_, width, height) return { wibox.widget.base.place_widget_at(child, 0, 0, width, height) } end
+	function w:relock() mw, mh = 0, 0; self:emit_signal("widget::layout_changed") end
+	local ticker
+	function w:reveal()
+		self._rv = now()
+		if not ticker then
+			ticker = gears.timer({ timeout = 1 / 60, callback = function()
+				if not self._rv or now() - self._rv > RV_TOTAL + 0.05 then self._rv = nil; ticker:stop() end
+				self:emit_signal("widget::redraw_needed")
+			end })
+		end
+		ticker:again()
+	end
+	function w:before_draw_children(_, cr)
+		if self._rv then cr:push_group() end
+	end
+	function w:after_draw_children(_, cr, width, height)
+		if not self._rv then return end
+		local pat = cr:pop_group()
+		local LH_ = 17
+		-- one soft horizontal edge sweeping down the card: the real content above it, the
+		-- placeholder (each text cell as a dim block) below it, a short blend between
+		local k = math.min(1, (now() - self._rv) / RV_TOTAL)
+		k = 1 - (1 - k) ^ 3
+		local band = 28
+		local y = k * (height + band)
+		local grad = lgi.cairo.LinearPattern.create(0, y - band, 0, y)
+		grad:add_color_stop_rgba(0, 0, 0, 0, 1)
+		grad:add_color_stop_rgba(1, 0, 0, 0, 0)
+		cr:set_source(pat)
+		cr:mask(grad)
+		if y - band >= height then return end
+		local rows = math.max(1, math.ceil(height / LH_))
+		local sw = math.max(1, math.ceil(width / RV_CELL_W))
+		local small = lgi.cairo.ImageSurface.create(lgi.cairo.Format.ARGB32, sw, rows)
+		local sc = lgi.cairo.Context.create(small)
+		sc:scale(sw / width, rows / (rows * LH_))
+		sc:set_source(pat)
+		sc:paint()
+		local ph = lgi.cairo.SurfacePattern.create(small)
+		ph:set_filter(lgi.cairo.Filter.NEAREST)
+		cr:push_group()
+		for r = 0, rows - 1 do -- blocks a little shorter than the line, so rows read apart
+			cr:save()
+			cr:rectangle(0, r * LH_ + 4, width, LH_ - 8); cr:clip()
+			cr:scale(width / sw, LH_)
+			cr:set_source_rgba(0.30, 0.33, 0.45, 0.4)
+			cr:mask(ph); cr:mask(ph)
+			cr:restore()
+		end
+		local skel = cr:pop_group()
+		local inv = lgi.cairo.LinearPattern.create(0, y - band, 0, y)
+		inv:add_color_stop_rgba(0, 0, 0, 0, 0)
+		inv:add_color_stop_rgba(1, 0, 0, 0, 1)
+		cr:set_source(skel)
+		cr:mask(inv)
+	end
+	return w
+end
+TW.size_lock = size_lock
+-- Two (or more) views sharing one spot, e.g. a list and its search results: always as big as
+-- the biggest of them, whichever is showing, so switching never resizes anything; :show(i)
+-- crossfades to view i.
+function TW.swap(kids)
+	local w = wibox.widget.base.make_widget(nil, nil, { enable_properties = true })
+	local active, prev, fade = 1, nil, { _fps = 60 }
+	function w:fit(ctx, width, height)
+		local mw, mh = 0, 0
+		for _, c in ipairs(kids) do
+			local cw, ch = wibox.widget.base.fit_widget(self, ctx, c, width, height)
+			mw, mh = math.max(mw, cw), math.max(mh, ch)
+		end
+		return mw, mh
+	end
+	function w:layout(_, width, height)
+		local out = {}
+		if prev then out[1] = wibox.widget.base.place_widget_at(kids[prev], 0, 0, width, height) end
+		out[#out + 1] = wibox.widget.base.place_widget_at(kids[active], 0, 0, width, height)
+		return out
+	end
+	function w:show(i)
+		if i == active then return end
+		prev, active = active, i
+		local a, b = kids[prev], kids[active]
+		self:emit_signal("widget::layout_changed")
+		animate(fade, 0, 1, 0.16, function(v)
+			a.opacity, b.opacity = 1 - v, v
+			if v >= 1 then prev = nil; a.opacity = 1; self:emit_signal("widget::layout_changed") end
+			self:emit_signal("widget::redraw_needed")
+		end)
+	end
+	function w:active() return active end
+	return w
+end
+local function new_popup(widget, opts)
+	local lock = size_lock(widget)
+	local pop = awful.popup({
 		visible = false, ontop = true, type = "tooltip", bg = C.bg, border_width = 0,
 		shape = function(cr, w, h) gears.shape.rounded_rect(cr, w, h, 6) end,
-		widget = { widget, left = 14, right = 14, top = 10, bottom = 10, widget = wibox.container.margin },
+		widget = { lock, left = 14, right = 14, top = 10, bottom = 10, widget = wibox.container.margin },
 	})
+	pop._lock = lock
+	if opts and opts.relock then
+		pop:connect_signal("property::visible", function() if not pop.visible then lock:relock() end end)
+	end
+	return pop
 end
 -- text-only hover window driven by a markup function
 local function tooltip(objects, fn, opts)
 	opts = opts or {}
 	local tb = wibox.widget({ font = FONT, widget = wibox.widget.textbox })
-	return attach_popup(objects, new_popup(tb), {
+	return attach_popup(objects, new_popup(tb, { relock = true }), {
 		interval = opts.interval, on_show = opts.on_show, on_hide = opts.on_hide,
 		refresh = function() tb:set_markup(fn()) end,
 	})
@@ -960,6 +1138,7 @@ do
 
 	-- ── widgets ──
 	local title_tb, mid_tb, fc_head = box(), box(), box()
+	TW.title_fx(title_tb)
 	-- top row: clock block · weather icon (centred in the old art slot) · temperature details
 	local left_tb, info_tb = box(), box()
 	local pclock
@@ -1008,11 +1187,13 @@ do
 	})
 	_td.calendar = _td.layout
 	_td.market = require("configuration.market_panel")(C, FONT)
-	_td.market.widget.visible = false
 	_td.tabs = wibox.layout.flex.horizontal()
 	_td.tabs.spacing = 6
+	-- today / markets share one spot (as tall as the taller page): switching pages crossfades
+	-- instead of resizing the card
+	_td.pages = TW.swap({ _td.calendar, _td.market.widget })
 	_td.layout = wibox.widget({
-		{ _td.tabs, _td.calendar, _td.market.widget, spacing = 7, layout = wibox.layout.fixed.vertical },
+		{ _td.tabs, _td.pages, spacing = 7, layout = wibox.layout.fixed.vertical },
 		strategy = "exact", width = math.ceil((W + 1) * CHW) + 2,
 		widget = wibox.container.constraint,
 	})
@@ -1231,19 +1412,15 @@ do
 	end
 	local function select(next_page)
 		page = next_page
-		_td.calendar.visible = page == "today"
-		_td.market.widget.visible = page == "markets"
-		for key, tab in pairs(tabs) do
-			tab.bg.bg = key == page and "#241c40" or "#101018"
-			tab.label:set_markup(fg(key == page and C.lavender or C.muted, "[ " .. key .. " ]"))
-		end
+		_td.pages:show(page == "today" and 1 or 2)
+		for key, tab in pairs(tabs) do tab.bg:set_active(key == page) end
 		activity(pop.visible)
 		if pop.visible and page == "today" then _td.render(true) end
 	end
 	for _, key in ipairs({ "today", "markets" }) do
-		local tb = textbox()
-		tb.align = "center"
-		local bg = wibox.widget({ tb, widget = wibox.container.background })
+		local bg = require("configuration.ascii_tile")(C, FONT, { col = C.lavender })
+		bg:set_label(key)
+		local tb = bg.main
 		bg:connect_signal("button::press", function(_, _, _, button)
 			if button == 1 and page ~= key then TW.snd.play("tick", 0.04); select(key) end
 		end)
@@ -1251,6 +1428,7 @@ do
 		tabs[key] = { bg = bg, label = tb }
 	end
 	select("today")
+	TW.td_select, TW.td_pop = select, pop -- (testing)
 	attach_popup({ _td.group }, pop, {
 		-- no calendar wipe on open: it only plays when you scroll to another month
 		on_show = function() _cal_offset = 0; activity(true) end,
@@ -1456,7 +1634,7 @@ function TW.proc_sample(done)
 			local list = {}
 			for name, val in pairs(groups) do list[#list + 1] = { name = name, val = val } end
 			table.sort(list, function(a, b) return a.val == b.val and a.name < b.name or a.val > b.val end)
-			for i = #list, 6, -1 do list[i] = nil end
+			for i = #list, 7, -1 do list[i] = nil end
 			return list
 		end
 		local top_cpu, top_mem = dt >= 0.2 and top(cpu) or nil, top(mem)
@@ -1652,7 +1830,7 @@ do
 		rank_cells[#rank_cells + 1] = cell
 		return cell.bgw
 	end
-	for k = 1, 5 do
+	for k = 1, 6 do -- (6 lines: as tall as a page of search results, so swapping leaves no gap)
 		local gap = textbox()
 		gap:set_markup("   ")
 		ranks:add(wibox.layout.fixed.horizontal(make_cell("cpu", k), gap, make_cell("mem", k)))
@@ -1663,7 +1841,15 @@ do
 		mark_killed = TW.mark_killed, is_killed = TW.is_killed, resample = function() poll_details() end,
 	})
 	-- heading gets the same 1px/2px vertical margin as the find button so they share a baseline
-	local header = wibox.layout.align.horizontal(wibox.container.margin(heading, 0, 0, 1, 2), nil, processes.find)
+	-- searching swaps the heading for the query and the rankings for the results, in place:
+	-- both pairs share one spot sized to the bigger of the two, so the window never moves
+	local head_swap = TW.swap({ wibox.container.margin(heading, 0, 0, 1, 2), wibox.container.margin(processes.title, 0, 0, 1, 2) })
+	local body_swap = TW.swap({ ranks, processes.widget })
+	processes.on_mode = function(active)
+		head_swap:show(active and 2 or 1)
+		body_swap:show(active and 2 or 1)
+	end
+	local header = wibox.layout.align.horizontal(head_swap, nil, processes.find)
 	header.expand = "inside"
 	-- ── awesome itself: its own row, kept out of every other list ──
 	local wm_head = textbox()
@@ -1728,7 +1914,57 @@ do
 	local wm_block = wibox.layout.fixed.vertical(
 		wibox.layout.align.horizontal(wibox.widget({ wm_head, wm_ver, spacing = 6, layout = wibox.layout.fixed.horizontal }), nil,
 			wibox.widget({ sfx_flip, notif_flip, spacing = 6, layout = wibox.layout.fixed.horizontal })), wm_row.wrap, hline())
-	local pop = new_popup(wibox.layout.fixed.vertical(details, wm_block, header, ranks, hline(), processes.widget))
+	-- ── the last minute: cpu and ram as two small column graphs along the bottom ──
+	--   cpu  avg 14% · peak 48%          ram  57% · 4.4 G
+	--   ▁▁▂▂▃▅▃▂▁▁▁▂▂▁ …                 ▆▆▆▆▆▆▆▆▆▆▆▆ …
+	local HN = 60
+	local hist = { cpu = {}, ram = {} }
+	local function graph(series, colour_of)
+		local g = wibox.widget.base.make_widget(nil, nil, { enable_properties = true })
+		function g:fit() return 1, 22 end -- (takes the width it is laid out in, never asks for more)
+		function g:draw(_, cr, width, height)
+			local data = hist[series]
+			local cw = width / HN
+			cr:set_source(gears.color(CU.RULE))
+			cr:rectangle(0, height - 1, width, 1); cr:fill()
+			for k = 1, HN do -- newest on the right; older columns fade back
+				local v = data[#data - HN + k]
+				if v then
+					local h = math.max(1, math.floor(v / 100 * (height - 2) + 0.5))
+					local r, gg, b = gears.color.parse_color(colour_of(v))
+					cr:set_source_rgba(r, gg, b, 0.35 + 0.65 * (k / HN) ^ 1.5)
+					cr:rectangle(math.floor((k - 1) * cw), height - 1 - h, math.max(1, math.ceil(cw) - 1), h)
+					cr:fill()
+				end
+			end
+		end
+		return g
+	end
+	local cpu_g, ram_g = graph("cpu", load_color), graph("ram", function(v) return v >= 90 and C.red or C.cyan end)
+	local cpu_l, ram_l = textbox(), textbox()
+	local function render_hist()
+		local c = hist.cpu
+		local sum, peak = 0, 0
+		for _, v in ipairs(c) do sum, peak = sum + v, math.max(peak, v) end
+		local avg = #c > 0 and sum / #c or 0
+		cpu_l:set_markup(fg(C.accent, "cpu ") .. fg(C.muted, "avg ") .. fg(load_color(avg), string.format("%d%%", math.floor(avg + 0.5)))
+			.. fg(C.empty, " · ") .. fg(C.muted, "peak ") .. fg(load_color(peak), string.format("%d%%", math.floor(peak + 0.5))))
+		ram_l:set_markup(fg(C.accent, "ram ") .. fg(C.cyan, string.format("%d%%", math.floor((_mem.perc or 0) + 0.5)))
+			.. fg(C.empty, " · ") .. fg(C.text, string.format("%.1f", (_mem.used or 0) / 1024)) .. fg(C.muted, " G"))
+		cpu_g:emit_signal("widget::redraw_needed"); ram_g:emit_signal("widget::redraw_needed")
+	end
+	gears.timer({ timeout = 1, autostart = true, callback = function()
+		table.insert(hist.cpu, _cpu_usage or 0); table.insert(hist.ram, _mem.perc or 0)
+		if #hist.cpu > HN then table.remove(hist.cpu, 1); table.remove(hist.ram, 1) end
+		if _sys_open then render_hist() end
+	end })
+	local history = wibox.widget({
+		{ cpu_l, { cpu_g, top = 3, widget = wibox.container.margin }, layout = wibox.layout.fixed.vertical },
+		{ ram_l, { ram_g, top = 3, widget = wibox.container.margin }, layout = wibox.layout.fixed.vertical },
+		spacing = 14, layout = wibox.layout.flex.horizontal,
+	})
+	local pop = new_popup(wibox.layout.fixed.vertical(details, wm_block, header, body_swap,
+		wibox.container.margin(hline(), 0, 0, 2, 4), history))
 	TW.sys_processes = processes
 	attach_popup({ syswidget }, pop, {
 		interval = 0.08,
@@ -1740,6 +1976,7 @@ do
 		end,
 		refresh = function()
 			details:set_markup(sys_markup())
+			render_hist()
 			render_wm()
 			render_ranks()
 		end,
@@ -1753,6 +1990,26 @@ end
 --           system drive) · app launchers · the usual space hogs in your home
 -- the window's data comes from scripts/disk_scan.sh (a few seconds of du, run at idle
 -- priority): once after startup, then again on open if it's more than 10 minutes old
+TW.DISK_CACHE = gears.filesystem.get_cache_dir() .. "disk_scan.last"
+-- disk_scan.sh's records → { drives, pkgs, home, apps }; feed(line) one at a time, then finish()
+function TW.disk_parse()
+	local d = { drives = {}, pkgs = {}, home = {}, apps = 0 }
+	function d.feed(line)
+		local f = {}
+		for part in (line .. "|"):gmatch("(.-)|") do f[#f + 1] = part end
+		if f[1] == "drive" then
+			d.drives[#d.drives + 1] = { source = f[2], fstype = f[3], size = tonumber(f[4]) or 0, used = tonumber(f[5]) or 0, target = f[6] or "?" }
+		elseif f[1] == "pkg" then d.pkgs[#d.pkgs + 1] = { name = f[2], count = tonumber(f[3]) or 0, bytes = tonumber(f[4]) or 0 }
+		elseif f[1] == "apps" then d.apps = tonumber(f[2]) or 0
+		elseif f[1] == "home" then d.home[#d.home + 1] = { label = f[2], bytes = tonumber(f[3]) or 0 } end
+		return f
+	end
+	function d.finish()
+		table.sort(d.pkgs, function(a, b) return a.bytes > b.bytes end)
+		return { drives = d.drives, pkgs = d.pkgs, home = d.home, apps = d.apps }
+	end
+	return d
+end
 local diskwidget = (function()
 	local IC_DISK = "\u{f024b}" -- folder
 	local DISK_BLUE = "#7aa8ff"
@@ -1813,9 +2070,12 @@ local diskwidget = (function()
 	--                                scroll through their cell while hovered
 	local NAME_W, CW = 6, 38 -- label cells, card width in cells
 	local probe = wibox.widget({ font = FONT, text = string.rep("x", 20), widget = wibox.widget.textbox })
-	local CHW = probe:get_preferred_size(screen.primary) / 20
+	local pw_, LHc = probe:get_preferred_size(screen.primary)
+	local CHW = pw_ / 20
+	-- every line exactly one text line tall (block glyphs fall back to a taller font, which
+	-- made the scan skeleton and the results disagree by a line)
 	local function cells_tb()
-		return wibox.widget({ font = FONT, valign = "center", ellipsize = "none", wrap = "char", widget = wibox.widget.textbox })
+		return wibox.widget({ font = FONT, valign = "center", ellipsize = "none", wrap = "char", forced_height = LHc, widget = wibox.widget.textbox })
 	end
 	-- a label cell: static (cut with …) at rest, a slow marquee while the pointer is on it
 	local function name_cell(name, col)
@@ -1846,11 +2106,22 @@ local diskwidget = (function()
 	end
 	local function rule_tb() local t = cells_tb(); t:set_markup(fg("#3a4252", string.rep("─", CW))); return t end
 	local title_tb, total_tb = cells_tb(), cells_tb()
+	TW.title_fx(title_tb)
 	local drives_l = wibox.layout.fixed.vertical()
 	local pkgs_l = wibox.layout.fixed.vertical()
 	local home_l = wibox.layout.fixed.vertical()
+	-- title row: 󰉋 Disk · 3 drives ──────── 4m [↻ refresh]  (both button faces the same width)
+	local age_tb, refresh_tb = cells_tb(), cells_tb()
+	age_tb.align, refresh_tb.align = "right", "center"
+	age_tb.forced_width, refresh_tb.forced_width = math.ceil(5 * CHW), math.ceil(12 * CHW)
+	local refresh_btn = interactive(refresh_tb, 0)
+	local head_row = wibox.widget({
+		title_tb, wibox.container.margin(hline(), math.ceil(CHW), 0, 0, 0),
+		{ age_tb, refresh_btn, spacing = 4, layout = wibox.layout.fixed.horizontal },
+		expand = "inside", layout = wibox.layout.align.horizontal,
+	})
 	local body = wibox.widget({
-		title_tb, rule_tb(), drives_l, rule_tb(), pkgs_l, total_tb, rule_tb(), home_l,
+		head_row, rule_tb(), drives_l, rule_tb(), pkgs_l, total_tb, rule_tb(), home_l,
 		layout = wibox.layout.fixed.vertical,
 	})
 	local built_for -- the scan the rows were built from (rebuilt only when new data lands)
@@ -1892,13 +2163,15 @@ local diskwidget = (function()
 	local function render()
 		local n_drives = data and #data.drives or 0
 		local spin = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
-		local status = scanning and (fg(C.yellow, spin[math.floor(now() * 12) % 10 + 1] .. " ") .. fg(C.yellow, TW.disk_stage and TW.disk_stage() or "scanning"))
-			or (scanned_at > 0 and fg(C.faint, (os.time() - scanned_at < 60) and "now" or (math.floor((os.time() - scanned_at) / 60) .. "m ago")) or "")
-		title_tb:set_markup(tip_title(ic(IC_DISK, icon_col()), "Disk",
-			fg(C.muted, n_drives > 0 and (n_drives .. " drives · ") or "") .. status))
-		-- no results yet: the skeleton / scan log stands in for every section
+		title_tb:set_markup(tip_title(ic(IC_DISK, icon_col()), "Disk", fg(C.muted, n_drives > 0 and (n_drives .. " drives") or "")))
+		local age = os.time() - scanned_at
+		age_tb:set_markup(fg(C.empty, scanned_at <= 0 and "" or age < 60 and "now" or age < 3600 and (age // 60 .. "m")
+			or age < 86400 and (age // 3600 .. "h") or (age // 86400 .. "d")))
+		refresh_tb:set_markup(fg(C.lavender, scanning and ("[" .. spin[math.floor(now() * 12) % 10 + 1] .. " scanning]") or "[↻ refresh]"))
+		-- no results yet, or a scan running: the skeleton / scan log stands in for every
+		-- section, exactly as many lines tall as the results it replaces
 		for _, w in ipairs(body.children) do w.visible = true end
-		local real = data ~= nil
+		local real = data ~= nil and not scanning
 		for k, w in ipairs(body.children) do if k > 3 then w.visible = real end end
 		body.children[3].visible = not real -- the skeleton sits at index 3
 		if not real then return end
@@ -1931,8 +2204,9 @@ local diskwidget = (function()
 		end
 		return table.concat(o)
 	end
-	local SKEL_ROWS = 12
 	local function render_skeleton()
+		local SKEL_ROWS = data and (#data.drives + #data.pkgs + #data.home + 3) or 12
+		skel_tb.forced_height = SKEL_ROWS * LHc
 		local L = {}
 		local first = math.max(1, #scan_log - (SKEL_ROWS - 2))
 		for k = first, #scan_log do L[#L + 1] = scan_log[k] end
@@ -1971,40 +2245,51 @@ local diskwidget = (function()
 			anim:stop() -- nothing left to animate
 			return
 		end
-		if not data then render_skeleton() end
+		if scanning or not data then render_skeleton() end
 		render()
 	end })
 	local function scan()
 		if scanning then return end
 		scanning, scan_log, scan_step = true, {}, "drives"
-		if pop and pop.visible then anim:again(); render() end
-		local d = { drives = {}, pkgs = {}, home = {}, apps = 0 }
+		if pop and pop.visible then render_skeleton(); anim:again(); render(); pop._lock:reveal() end
+		local d, raw = TW.disk_parse(), {}
 		awful.spawn.with_line_callback({ "/usr/bin/nice", "-n", "19", "/usr/bin/ionice", "-c3", "/bin/sh", SCAN }, {
 			stdout = function(line)
-				local f = {}
-				for part in (line .. "|"):gmatch("(.-)|") do f[#f + 1] = part end
-				if f[1] == "drive" then
-					d.drives[#d.drives + 1] = { source = f[2], fstype = f[3], size = tonumber(f[4]) or 0, used = tonumber(f[5]) or 0, target = f[6] or "?" }
-					scan_step = "apt"
-				elseif f[1] == "pkg" then
-					d.pkgs[#d.pkgs + 1] = { name = f[2], count = tonumber(f[3]) or 0, bytes = tonumber(f[4]) or 0 }
-					scan_step = next_step(f[2])
-				elseif f[1] == "apps" then d.apps = tonumber(f[2]) or 0; scan_step = "home"
-				elseif f[1] == "home" then d.home[#d.home + 1] = { label = f[2], bytes = tonumber(f[3]) or 0 } end
+				raw[#raw + 1] = line
+				local f = d.feed(line)
+				if f[1] == "drive" then scan_step = "apt"
+				elseif f[1] == "pkg" then scan_step = next_step(f[2])
+				elseif f[1] == "apps" then scan_step = "home" end
 				local l = log_line(f)
 				if l then scan_log[#scan_log + 1] = l end
 			end,
 			exit = function()
 				scanning = false
-				table.sort(d.pkgs, function(a, b) return a.bytes > b.bytes end)
-				data, scanned_at = d, os.time()
-				if pop and pop.visible then render() end
+				data, scanned_at = d.finish(), os.time()
+				local fh = io.open(TW.DISK_CACHE, "w") -- the last results, shown straight away next session
+				if fh then fh:write(table.concat(raw, "\n"), "\n"); fh:close() end
+				if pop and pop.visible then render(); pop._lock:reveal() end
 			end,
 		})
 	end
+	-- the last scan from a previous session, so the card opens with real numbers at once
+	do
+		local fh = io.open(TW.DISK_CACHE)
+		if fh then
+			local d = TW.disk_parse()
+			for l in fh:lines() do d.feed(l) end
+			fh:close()
+			local st = require("lgi").Gio.File.new_for_path(TW.DISK_CACHE):query_info("time::modified", 0, nil)
+			data = d.finish()
+			scanned_at = st and st:get_attribute_uint64("time::modified") or os.time()
+			if #data.drives == 0 then data, scanned_at = nil, 0 end
+		end
+	end
+	refresh_btn:buttons(awful.button({}, 1, function() TW.snd.play("click_soft", 0.05); scan() end))
 	gears.timer.start_new(20, function() scan(); return false end) -- first scan once startup has settled
 
 	pop = new_popup(body)
+	TW.disk_pop, TW.disk_button, TW.disk_scan = pop, tbw, scan -- (testing)
 	attach_popup({ tbw }, pop, {
 		click_only = true, -- opens and closes by clicking the icon, never on hover
 		on_show = function()
@@ -2192,10 +2477,11 @@ lain.widget.net({
 		-- short history for the card's sparklines
 		_net.hd, _net.hu = _net.hd or {}, _net.hu or {}
 		_net.ticks = (_net.ticks or 0) + 1
-		if _net.ticks > 2 then -- lain's first readings are counter deltas from zero
+		-- (lain's first readings are counter deltas from zero: skip them, and any impossible spike)
+		if _net.ticks > 3 and dl < 2e6 and ul < 2e6 then
 			table.insert(_net.hd, dl); table.insert(_net.hu, ul)
-			if #_net.hd > 68 then table.remove(_net.hd, 1) end
-			if #_net.hu > 68 then table.remove(_net.hu, 1) end
+			if #_net.hd > 92 then table.remove(_net.hd, 1) end -- (the card's graph: 2 samples per cell)
+			if #_net.hu > 92 then table.remove(_net.hu, 1) end
 		end
 	end,
 })
@@ -2325,7 +2611,7 @@ TW.net_draw() -- placeholder right away
 -- The card is a fixed size (measured from the font), so switching tabs, scanning, or
 -- long names never make it grow or shrink.
 ;(function()
-	local CW, ROWS = 36, 8 -- card width in characters; network rows on the networks page
+	local CW, ROWS = 44, 9 -- card width in characters; network rows on the networks page
 	local IC_OFF, IC_LOCK, IC_SCAN, IC_POWER, IC_LINK, IC_ETH =
 		"\u{f05aa}", "\u{f023}", "\u{f021}", "\u{f011}", "\u{f0337}", "\u{f0200}"
 	local SPIN = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
@@ -2414,6 +2700,13 @@ TW.net_draw() -- placeholder right away
 
 	-- ── header ──
 	local head_tb, footer = line_tb(), line_tb()
+	TW.title_fx(head_tb)
+	local head_r = line_tb()
+	head_r.ellipsize = "none"
+	local head_row = wibox.widget({
+		head_tb, wibox.container.margin(hline(), math.ceil(CHW), math.ceil(CHW), 0, 0), head_r,
+		expand = "inside", layout = wibox.layout.align.horizontal,
+	})
 	local function render_head()
 		local st = _net.state
 		local wired = _net.wired and _net.online
@@ -2426,14 +2719,15 @@ TW.net_draw() -- placeholder right away
 		elseif st == "off" then icon, icol, name, right = IC_OFF, C.red, fg(C.red, "<b>wifi off</b>"), fg(C.red, "offline")
 		elseif st == "nodev" then icon, icol, name, right = IC_OFF, C.red, fg(C.red, "<b>no wifi adapter</b>"), ""
 		else icon, icol, name, right = IC_OFF, C.red, fg(C.red, "<b>not connected</b>"), fg(C.red, "offline") end
-		local left = ic(icon, icol) .. "  " .. name
-		local gap = math.max(1, CW - visible_len(left) - visible_len(right) - 1)
-		head_tb:set_markup(left .. string.rep(" ", gap) .. right)
+		local sub = st == "connected" and detail.loaded and detail.band and fg(C.empty, " · ") .. fg(C.muted, esc((detail.band or ""):match("^[%d%.]+ GHz") or "")) or ""
+		head_tb:set_markup(ic(icon, icol) .. "  " .. name .. sub)
+		head_r:set_markup(right)
 	end
 
 	-- ── tabs: [overview]  networks   details ──
 	local TABS = { "overview", "networks", "details" }
-	local tabs_row = wibox.widget({ spacing = 2, layout = wibox.layout.fixed.horizontal })
+	-- (ratio, not equal thirds: "networks 07" needs the most room)
+	local tabs_row = wibox.widget({ spacing = 3, layout = wibox.layout.ratio.horizontal })
 	local tab_btn = {}
 	local content = wibox.widget({ widget = wibox.container.margin })
 	local pages = {}
@@ -2457,20 +2751,19 @@ TW.net_draw() -- placeholder right away
 		refresh()
 	end
 	for _, name in ipairs(TABS) do
-		local b = sq_button(function() if tab ~= name then switch(name) end end)
+		local b = require("configuration.ascii_tile")(C, FONT, { col = C.accent, compact = true })
+		b:buttons(awful.button({}, 1, function() if tab ~= name then TW.snd.play("click"); switch(name) end end))
 		tab_btn[name] = b
 		tabs_row:add(b)
 	end
+	tabs_row:ajust_ratio(2, 0.31, 0.38, 0.31)
 	local function render_tabs()
 		for _, name in ipairs(TABS) do
 			local b = tab_btn[name]
 			local lab = name
 			if name == "networks" then lab = lab .. (#nets > 0 and not radio_off() and string.format(" %02d", math.min(99, #nets)) or " --") end
-			if name == tab then
-				b._tb:set_markup(fg(C.accent, "<b>[" .. lab .. "]</b>"))
-			else
-				b._tb:set_markup(fg(C.muted, " " .. lab .. " "))
-			end
+			b:set_label(lab)
+			b:set_active(name == tab)
 		end
 	end
 
@@ -2610,14 +2903,15 @@ TW.net_draw() -- placeholder right away
 	--   ↓ 1.2 MB/s              ↑ 34.0 KB/s   live speeds
 	--   ⣀⣤⣶ … traffic graph (4 rows)
 	--   [░ disconnect ░]   [░ wifi off ░]
-	local sig_tb, link_tb, spd_tb = line_tb(), line_tb(), line_tb()
+	local sig_tb, link_tb, spd_tb, ses_tb = line_tb(), line_tb(), line_tb(), line_tb()
 	-- tiles at their natural width, centred: equal halves were 3px too narrow for "disconnect"
 	local btn_row = wibox.widget({ spacing = 6, layout = wibox.layout.fixed.horizontal })
 	pages.overview = wibox.widget({
 		sig_tb,
 		link_tb,
 		{ spd_tb, top = 4, widget = wibox.container.margin },
-		graph,
+		ses_tb,
+		{ graph, top = 2, widget = wibox.container.margin },
 		{ { btn_row, halign = "center", widget = wibox.container.place }, top = 4, widget = wibox.container.margin },
 		spacing = 1,
 		layout = wibox.layout.fixed.vertical,
@@ -2633,7 +2927,7 @@ TW.net_draw() -- placeholder right away
 		-- signal / state line
 		if connected then
 			local sg, sc = _net.signal, sigcol(_net.signal)
-			sig_tb:set_markup(sigbars(sg) .. " " .. bar(sg, sc, 14) .. " "
+			sig_tb:set_markup(sigbars(sg) .. " " .. bar(sg, sc, CW - 22) .. " "
 				.. fg(sc, "<b>" .. dimz(string.format("%03d%%", sg)) .. "</b>") .. " " .. fg(lerp_hex(sc, C.bg, 0.25), quality(sg)))
 		elseif _net.wired and _net.online then sig_tb:set_markup(ic(IC_ETH, C.green) .. "  " .. fg(C.muted, "wifi idle — on ethernet"))
 		elseif st == "off" then sig_tb:set_markup(ic(IC_OFF, C.red) .. "  " .. fg(C.muted, "radio switched off"))
@@ -2655,6 +2949,10 @@ TW.net_draw() -- placeholder right away
 		else
 			spd_tb:set_markup(spread(fg(C.faint, "↓ —"), fg(C.faint, "↑ —")))
 		end
+		-- this session's totals, and the address (masked unless shown on the details page)
+		ses_tb:set_markup(spread(fg(C.muted, "session ") .. fg(lerp_hex(C.green, "#000000", 0.25), "↓" .. gb(_net.rx))
+			.. fg(C.empty, " · ") .. fg(lerp_hex(UP_COL, "#000000", 0.25), "↑" .. gb(_net.tx)),
+			fg(C.empty, "ip ") .. ((_net.ip ~= "" and show_ip and not TW.stm.on) and fg(C.muted, esc(_net.ip)) or fg(C.faint, "•••.•••.•••"))))
 		graph.render()
 		-- action tiles (only the ones that apply, sharing the row)
 		local kids = {}
@@ -2791,6 +3089,7 @@ TW.net_draw() -- placeholder right away
 		show_page(true)
 		kick()
 		ask.grabber = awful.keygrabber.run(function(mods, key, event)
+			if require("configuration.passkeys")(mods, key, event) then return end
 			if event ~= "press" then return end
 			local ctrl = false
 			for _, m in ipairs(mods) do if m == "Control" then ctrl = true end end
@@ -2924,14 +3223,13 @@ TW.net_draw() -- placeholder right away
 	end
 
 	-- page height: the networks page (scan row + ROWS rows) is the tallest
-	local PAGE_H = LH * (ROWS + 1) + 4 + 4
+	local PAGE_H = LH * (ROWS + 1) + 20
 	local function rule() return wibox.widget({ markup = RULE_LINE, font = FONT, forced_height = LH, widget = wibox.widget.textbox }) end
 	local layout = wibox.widget({
 		{
-			head_tb,
+			head_row,
 			rule(),
-			tabs_row,
-			rule(),
+			{ tabs_row, bottom = 6, widget = wibox.container.margin }, -- (room between the tabs and the page)
 			{ content, strategy = "exact", height = PAGE_H, widget = wibox.container.constraint },
 			rule(),
 			footer,
@@ -2942,6 +3240,7 @@ TW.net_draw() -- placeholder right away
 		widget = wibox.container.constraint,
 	})
 	pop = new_popup(layout)
+	TW.wifi_pop = pop -- (testing)
 
 	refresh = function()
 		if not (pop and pop.visible) then return end
@@ -4155,49 +4454,198 @@ function _cd:draw(_, cr, w, h)
 		cr:scale(1 - 0.16 * amt, 1)
 		cr:rotate(-theta)
 	end
-	local face = self._surf
-	if self._flip then
+	-- ── the disc ──
+	-- front: the cover printed on the label side, with fine grooves, a clear polycarbonate
+	-- edge and hub, a metal stacking ring, and a light iridescent sheen.
+	-- back (seen mid-flip, when the cover changes): the silver data side — brushed metal,
+	-- track rings and the full diffraction rainbow.
+	-- The light sits up-left and swings with the lean, so the anisotropic streaks (two
+	-- opposite radial lobes, like a real CD under one lamp) stay put while the disc spins
+	-- and slide when you tilt it.
+	local face, back = self._surf, false
+	if self._flip then -- a full turn: old face → silver back → new face
 		local p = self._flip
-		cr:scale(math.max(0.03, math.abs(math.cos(math.pi * p))), 1)
-		if p < 0.5 then face = self._old end
+		cr:scale(math.max(0.03, math.abs(math.cos(2 * math.pi * p))), 1)
+		if p < 0.25 then face = self._old elseif p < 0.75 then back = true end
+	end
+	local L = TW.cd_cairo or require("lgi").cairo
+	TW.cd_cairo = L
+	local TAU = 2 * math.pi
+	local phi = -2.3 + (tx - ty) * 0.9 -- light direction
+	local function hsv(hh, sat, v)
+		local i = math.floor(hh * 6); local f = hh * 6 - i
+		local p_, q, t_ = v * (1 - sat), v * (1 - f * sat), v * (1 - (1 - f) * sat)
+		i = i % 6
+		if i == 0 then return v, t_, p_ elseif i == 1 then return q, v, p_ elseif i == 2 then return p_, v, t_
+		elseif i == 3 then return p_, q, v elseif i == 4 then return t_, p_, v end
+		return v, p_, q
+	end
+	local function ring_path(r0, r1, a0, a1)
+		cr:new_path()
+		cr:arc(0, 0, r1, a0, a1)
+		cr:arc_negative(0, 0, r0, a1, a0)
+		cr:close_path()
+	end
+	-- the anisotropic sheen: thin wedges, bright where they line up with the light, each a
+	-- radial rainbow (hue shifting with radius and angle), added on top as light
+	local function sheen(r0, r1, strength, sat, width)
+		cr:save()
+		cr:set_operator(L.Operator.ADD)
+		local N = 90
+		for i = 0, N - 1 do
+			local a0, a1 = i / N * TAU, (i + 1) / N * TAU
+			local am = (a0 + a1) / 2
+			local d = math.abs((am - phi + math.pi) % TAU - math.pi)
+			d = math.min(d, math.pi - d) -- two lobes, opposite each other
+			local I = math.exp(-(d / width) ^ 2)
+			if I > 0.03 then
+				local g = L.RadialPattern(0, 0, r0, 0, 0, r1)
+				for k = 0, 5 do
+					local t = k / 5
+					local R, G, B = hsv((t * 1.25 + d * 1.6 + (am > phi and 0.5 or 0)) % 1, sat, 1)
+					g:add_color_stop_rgba(t, R, G, B, strength * I * (0.35 + 0.65 * t))
+				end
+				ring_path(r0, r1, a0, a1 + 0.004)
+				cr:set_source(g); cr:fill()
+			end
+		end
+		-- a tighter white core in each lobe: the specular streak
+		for i = 0, N - 1 do
+			local a0, a1 = i / N * TAU, (i + 1) / N * TAU
+			local am = (a0 + a1) / 2
+			local d = math.abs((am - phi + math.pi) % TAU - math.pi)
+			d = math.min(d, math.pi - d)
+			local I = math.exp(-(d / (width * 0.28)) ^ 2)
+			if I > 0.03 then
+				local g = L.RadialPattern(0, 0, r0, 0, 0, r1)
+				g:add_color_stop_rgba(0, 1, 1, 1, 0.15 * strength * I)
+				g:add_color_stop_rgba(0.55, 1, 1, 1, 0.55 * strength * I)
+				g:add_color_stop_rgba(1, 1, 1, 1, 0.2 * strength * I)
+				ring_path(r0, r1, a0, a1 + 0.004)
+				cr:set_source(g); cr:fill()
+			end
+		end
+		cr:restore()
+	end
+	local HOLE, CLEAR, METAL, ART = r * 0.115, r * 0.17, r * 0.235, r * 0.965
+	-- leaning shows the disc's edge: a sliver of plastic behind it, on the far side
+	if amt > 0.01 then
+		local ox, oy = -math.cos(theta) * 2.6 * amt, -math.sin(theta) * 2.6 * amt
+		for k = 3, 1, -1 do
+			local f = k / 3
+			cr:set_source_rgba(0.45 + 0.1 * f, 0.5 + 0.1 * f, 0.58 + 0.1 * f, 0.55)
+			cr:arc(ox * f, oy * f, r * 0.995, 0, TAU); cr:fill()
+		end
 	end
 	cr:save()
-	cr:arc(0, 0, r, 0, 2 * math.pi)
+	cr:arc(0, 0, r, 0, TAU)
 	cr:clip()
-	cr:rotate(self._angle)
-	if face then
-		cr:set_source_surface(face, -ART_SIZE / 2, -ART_SIZE / 2)
-		cr:paint()
-	else -- no cover: a plain dark disc with a light streak so the spin is still visible
-		cr:set_source(gears.color("#11151f")); cr:paint()
-		cr:set_source(gears.color("#1f2636"))
-		cr:move_to(0, 0); cr:arc(0, 0, r, -0.35, 0.35); cr:close_path(); cr:fill()
+	if back then
+		-- brushed silver: a soft radial base, darker quarters across the light
+		local base = L.RadialPattern(0, 0, METAL, 0, 0, r)
+		base:add_color_stop_rgb(0, 0.66, 0.69, 0.74)
+		base:add_color_stop_rgb(0.55, 0.80, 0.83, 0.87)
+		base:add_color_stop_rgb(1, 0.62, 0.65, 0.70)
+		cr:set_source(base); cr:paint()
+		for i = 0, 1 do -- the two dim quarters at right angles to the light
+			local a = phi + math.pi / 2 + i * math.pi
+			local g = L.LinearPattern(0, 0, math.cos(a) * r, math.sin(a) * r)
+			g:add_color_stop_rgba(0, 0, 0, 0, 0)
+			g:add_color_stop_rgba(1, 0, 0, 0, 0.32)
+			cr:set_source(g); cr:paint()
+		end
+		cr:save(); cr:rotate(self._angle)
+		-- data tracks: fine rings, and the edge of the written area a little darker
+		cr:set_line_width(0.6)
+		for gr = METAL + 2, r * 0.86, 1.6 do
+			cr:set_source_rgba(0, 0, 0, 0.05 + 0.03 * math.sin(gr * 1.7))
+			cr:arc(0, 0, gr, 0, TAU); cr:stroke()
+		end
+		cr:set_source_rgba(0.1, 0.12, 0.16, 0.18); cr:set_line_width(r * 0.1)
+		cr:arc(0, 0, r * 0.91, 0, TAU); cr:stroke()
+		cr:restore()
+		sheen(METAL, ART, 0.85, 0.95, 0.42)
+	else
+		cr:save(); cr:rotate(self._angle)
+		if face then
+			cr:set_source_surface(face, -ART_SIZE / 2, -ART_SIZE / 2)
+			cr:paint()
+		else -- no cover: a dark disc with a light streak so the spin is still visible
+			cr:set_source(gears.color("#11151f")); cr:paint()
+			cr:set_source(gears.color("#1f2636"))
+			cr:move_to(0, 0); cr:arc(0, 0, r, -0.35, 0.35); cr:close_path(); cr:fill()
+		end
+		-- grooves: a fine pattern of very faint rings, and a few that catch the eye
+		cr:set_line_width(0.5)
+		for gr = METAL + 1, ART, 1.5 do
+			cr:set_source_rgba(0, 0, 0, 0.05); cr:arc(0, 0, gr, 0, TAU); cr:stroke()
+		end
+		cr:set_line_width(1)
+		for _, gr in ipairs({ r * 0.5, r * 0.71, r * 0.86 }) do
+			cr:set_source_rgba(0, 0, 0, 0.14); cr:arc(0, 0, gr, 0, TAU); cr:stroke()
+			cr:set_source_rgba(1, 1, 1, 0.05); cr:arc(0, 0, gr + 1, 0, TAU); cr:stroke()
+		end
+		cr:restore()
+		-- a soft rounding toward the edge, then the sheen, light enough to keep the cover clear
+		local v = L.RadialPattern(0, 0, r * 0.55, 0, 0, ART)
+		v:add_color_stop_rgba(0, 0, 0, 0, 0)
+		v:add_color_stop_rgba(1, 0, 0, 0, 0.22)
+		cr:set_source(v); cr:paint()
+		sheen(METAL, ART, 0.15 + 0.12 * amt, 0.75, 0.34)
 	end
-	-- faint grooves
-	cr:set_line_width(1)
-	for _, gr in ipairs({ r * 0.55, r * 0.72, r * 0.88 }) do
-		cr:set_source_rgba(0, 0, 0, 0.18)
-		cr:arc(0, 0, gr, 0, 2 * math.pi); cr:stroke()
+	-- the clear outer edge: polycarbonate, lit on the side facing the light
+	ring_path(ART, r, 0, TAU)
+	cr:set_source_rgba(0.75, 0.8, 0.88, back and 0.55 or 0.28); cr:fill()
+	sheen(ART, r, back and 0.9 or 0.55, 1, 0.5) -- the rim splits light into a rainbow fringe
+	-- a soft glint that drifts round with the spin, just inside the rim
+	do
+		local ga = (self._angle or 0) * 0.5 + phi
+		local gx, gy = math.cos(ga) * r * 0.8, math.sin(ga) * r * 0.8
+		local g = L.RadialPattern(gx, gy, 0, gx, gy, r * 0.22)
+		g:add_color_stop_rgba(0, 1, 1, 1, back and 0.35 or 0.12)
+		g:add_color_stop_rgba(1, 1, 1, 1, 0)
+		cr:set_source(g); cr:paint()
 	end
 	cr:restore()
-	-- white hub ring + black spindle hole (these don't need to rotate)
-	cr:set_source(gears.color("#b4bbc8"))
-	cr:arc(0, 0, r * 0.20, 0, 2 * math.pi); cr:fill()
+	-- clear hub (with a faint stacking ring) and the metal ring around it
+	ring_path(HOLE, CLEAR, 0, TAU)
+	cr:set_source_rgba(0.78, 0.82, 0.9, 0.38); cr:fill()
+	cr:set_source_rgba(1, 1, 1, 0.18); cr:set_line_width(0.8)
+	cr:arc(0, 0, (HOLE + CLEAR) / 2, 0, TAU); cr:stroke()
+	do
+		local lx, ly = math.cos(phi) * METAL, math.sin(phi) * METAL
+		local g = L.LinearPattern(lx, ly, -lx, -ly)
+		g:add_color_stop_rgb(0, 0.95, 0.97, 1)
+		g:add_color_stop_rgb(0.35, 0.55, 0.58, 0.64)
+		g:add_color_stop_rgb(0.5, 0.86, 0.88, 0.92)
+		g:add_color_stop_rgb(0.65, 0.5, 0.53, 0.6)
+		g:add_color_stop_rgb(1, 0.92, 0.94, 0.98)
+		ring_path(CLEAR, METAL, 0, TAU)
+		cr:set_source(g); cr:fill()
+		cr:set_source_rgba(0, 0, 0, 0.35); cr:set_line_width(0.8)
+		cr:arc(0, 0, METAL, 0, TAU); cr:stroke()
+	end
 	cr:set_source(gears.color("#000000"))
-	cr:arc(0, 0, r * 0.13, 0, 2 * math.pi); cr:fill()
-	-- thin rim
-	cr:set_source_rgba(1, 1, 1, 0.10)
-	cr:set_line_width(1)
-	cr:arc(0, 0, r - 0.5, 0, 2 * math.pi); cr:stroke()
+	cr:arc(0, 0, HOLE, 0, TAU); cr:fill()
+	-- rim and hole edges catch the light on one side
+	for _, rr in ipairs({ { r - 0.5, 0.5 }, { HOLE + 0.4, 0.35 } }) do
+		local lx, ly = math.cos(phi) * rr[1], math.sin(phi) * rr[1]
+		local g = L.LinearPattern(lx, ly, -lx, -ly)
+		g:add_color_stop_rgba(0, 1, 1, 1, rr[2])
+		g:add_color_stop_rgba(0.5, 1, 1, 1, 0.04)
+		g:add_color_stop_rgba(1, 1, 1, 1, rr[2] * 0.4)
+		cr:set_source(g); cr:set_line_width(1)
+		cr:arc(0, 0, rr[1], 0, TAU); cr:stroke()
+	end
 	-- tilt shading: the side facing the pointer catches light, the far side falls into shade
 	if amt > 0.002 then
 		local dx, dy = math.cos(theta) * r, math.sin(theta) * r
-		local pat = require("lgi").cairo.LinearPattern(dx, dy, -dx, -dy)
-		pat:add_color_stop_rgba(0, 1, 1, 1, 0.16 * amt)
+		local pat = L.LinearPattern(dx, dy, -dx, -dy)
+		pat:add_color_stop_rgba(0, 1, 1, 1, 0.14 * amt)
 		pat:add_color_stop_rgba(0.5, 1, 1, 1, 0)
-		pat:add_color_stop_rgba(1, 0, 0, 0, 0.30 * amt)
+		pat:add_color_stop_rgba(1, 0, 0, 0, 0.28 * amt)
 		cr:set_source(pat)
-		cr:arc(0, 0, r, 0, 2 * math.pi); cr:fill()
+		cr:arc(0, 0, r, 0, TAU); cr:fill()
 	end
 	local fx = self.fx
 	-- tick ring around the rim (48 ticks, lit ones longer): scrub position / hold charge
@@ -4253,7 +4701,7 @@ local function cd_set_image(path)
 	local surf = path and gears.surface.load_uncached_silently(path) or nil
 	if _cd.card and _cd.card.visible and (_cd._surf or surf) then
 		_cd._old, _cd._surf, _cd._flip = _cd._surf, surf, 0
-		animate(_cd.flipper, 0, 1, 0.55, function(p)
+		animate(_cd.flipper, 0, 1, 0.9, function(p)
 			_cd._flip = p < 1 and p or nil
 			if not _cd._flip then _cd._old = nil end
 			_cd:emit_signal("widget::redraw_needed")
@@ -4415,7 +4863,7 @@ function _np.focus_player()
 	client.focus = best
 	awful.screen.focus(best.screen)
 end
-local _card_title = wibox.widget({ font = FONT, valign = "center", widget = wibox.widget.textbox })
+local _card_title = TW.title_fx(wibox.widget({ font = FONT, valign = "center", widget = wibox.widget.textbox }))
 local _card_text = textbox()              -- artist / album
 local _card_pos, _card_seek, _card_time = textbox(), textbox(), textbox() -- elapsed · draggable bar · length
 -- ascii transport tiles, power-tile style: [░ |<< ░]  [░  >  ░]  [░ >>| ░]
@@ -4446,6 +4894,118 @@ for _, cmd in ipairs({ "previous", "play-pause", "next" }) do
 	_card_controls:add(interactive(e.box, 0))
 end
 _card_ctl.paint()
+-- ── the player's own volume (not the system's) ──
+--   a one-column ascii fader down the card's right edge: a dim 󰕾 on top (click: mute),
+--   ╎ empty · ◇ level · ┃ filled; the number shows only on hover · drag / click · scroll ±5
+-- Browsers report a volume over MPRIS but ignore changes to it, so the player's audio
+-- stream in PulseAudio is what gets turned: the sink inputs whose process descends from the
+-- player (the MPRIS name carries its pid: chromium.instance228696), or failing that, whose
+-- app / binary name matches the player. Players with no stream found fall back to MPRIS.
+TW.MV_CELLS = 6
+TW.mv = { pct = nil, muted = false, targets = {}, mode = nil, t_read = 0, busy = false,
+	label = textbox(), bar = textbox(), num = textbox() }
+function TW.mv.read(force)
+	local mv = TW.mv
+	if mv.busy or mv.dragging or (not force and now() - mv.t_read < 1.5) then return end
+	if _np.status == "" or _np.instance == "" then mv.targets, mv.pct, mv.mode = {}, nil, nil; TW.mv.render(); return end
+	mv.busy, mv.t_read = true, now()
+	local inst = _np.instance
+	awful.spawn.easy_async({ "pactl", "list", "sink-inputs" }, function(out)
+		local pid = tonumber(inst:match("instance_?(%d+)"))
+		local base = inst:match("^([%w%-]+)"):lower()
+		local function ancestors(p0)
+			local set, p, n = {}, tonumber(p0), 0
+			while p and p > 1 and n < 12 do
+				set[p] = true
+				local f = io.open("/proc/" .. p .. "/stat")
+				if not f then break end
+				local line = f:read("*l") or ""; f:close()
+				p = tonumber(line:match("^%d+ %b() %S+ (%d+)")); n = n + 1
+			end
+			return set
+		end
+		local found, by_name = {}, {}
+		for idx, body in (out .. "\n\n"):gmatch("Sink Input #(%d+)(.-)\n\n") do
+			local e = { idx = idx, vol = tonumber(body:match("Volume:[^\n]-(%d+)%%")),
+				mute = body:match("Mute: (%a+)") == "yes",
+				ppid = body:match('application.process.id = "(%d+)"'),
+				names = ((body:match('application.name = "([^"]*)"') or "") .. " " .. (body:match('application.process.binary = "([^"]*)"') or "")):lower() }
+			if pid and e.ppid and ancestors(e.ppid)[pid] then found[#found + 1] = e
+			elseif base ~= "" and (e.names:find(base, 1, true) or (base == "chromium" and e.names:find("chrom", 1, true))) then by_name[#by_name + 1] = e end
+		end
+		if #found == 0 then found = by_name end
+		if #found > 0 then
+			mv.targets, mv.mode, mv.pct, mv.muted = found, "pulse", found[1].vol or 100, found[1].mute
+			mv.busy = false
+			TW.mv.render()
+		else
+			awful.spawn.easy_async({ "playerctl", "-p", inst, "volume" }, function(o)
+				local v = tonumber(o:match("[%d%.]+"))
+				mv.targets, mv.mode, mv.pct, mv.muted = {}, v and "mpris" or nil, v and v * 100 or nil, false
+				mv.busy = false
+				TW.mv.render()
+			end)
+		end
+	end)
+end
+function TW.mv.set(pct, final)
+	local mv = TW.mv
+	pct = math.max(0, math.min(150, math.floor(pct + 0.5)))
+	mv.pct = pct
+	TW.mv.render()
+	if not final and now() - (mv.t_set or 0) < 0.05 then return end -- (dragging: ~20 updates a second)
+	mv.t_set = now()
+	if mv.mode == "pulse" then
+		for _, e in ipairs(mv.targets) do awful.spawn({ "pactl", "set-sink-input-volume", e.idx, pct .. "%" }, false) end
+		if mv.muted then
+			for _, e in ipairs(mv.targets) do awful.spawn({ "pactl", "set-sink-input-mute", e.idx, "0" }, false) end
+			mv.muted = false
+		end
+	elseif mv.mode == "mpris" then
+		awful.spawn({ "playerctl", "-p", _np.instance, "volume", string.format("%.2f", pct / 100) }, false)
+	end
+	if final then mv.t_read = now() end
+end
+function TW.mv.toggle_mute()
+	local mv = TW.mv
+	if mv.mode ~= "pulse" then return end
+	mv.muted = not mv.muted
+	for _, e in ipairs(mv.targets) do awful.spawn({ "pactl", "set-sink-input-mute", e.idx, mv.muted and "1" or "0" }, false) end
+	TW.snd.play(mv.muted and "mute" or "unmute", 0.05)
+	TW.mv.render()
+end
+function TW.mv.render()
+	local mv = TW.mv
+	local off = mv.pct == nil
+	local col = off and C.faint or mv.muted and C.red or C.blue
+	-- discreet ascii: a dim speaker, then one column of text —  ╎ empty (faint dashes),
+	-- ◆ the level, ┃ filled below it — and the number only while hovered
+	local glyph = (off or mv.muted) and "\u{f075f}" or mv.pct < 34 and "\u{f057f}" or mv.pct < 67 and "\u{f0580}" or "\u{f057e}"
+	mv.label:set_markup(ic(glyph, off and C.faint or mv.muted and C.red or (mv.hover and col or C.empty)))
+	local N = TW.MV_CELLS
+	local knob = off and 0 or math.floor(math.min(100, mv.pct) / 100 * (N - 1) + 0.5) + 1 -- row from the bottom
+	local rows = {}
+	for i = N, 1, -1 do
+		if off then rows[#rows + 1] = fg(lerp_hex(C.faint, "#000000", 0.3), "╎")
+		elseif i == knob then rows[#rows + 1] = fg(mv.hover and C.bright or col, mv.hover and "◆" or "◇")
+		elseif i < knob then rows[#rows + 1] = fg(lerp_hex(col, C.bg, mv.hover and 0.1 or 0.45), "┃")
+		else rows[#rows + 1] = fg(lerp_hex(col, C.bg, mv.hover and 0.6 or 0.78), "╎") end
+	end
+	mv.bar:set_markup(table.concat(rows, "\n"))
+	mv.num:set_markup((mv.hover and not off) and ("<span size='small'>" .. fg(col, string.format("%d", math.min(999, mv.pct))) .. "</span>") or " ")
+end
+TW.mv.render()
+for _, t in ipairs({ TW.mv.label, TW.mv.bar, TW.mv.num }) do t.align = "center" end
+-- speaker on top, the column, the number (on hover) at the foot; centred down the card
+TW.mv.num.forced_width = 24
+TW.mv.row = wibox.widget({ { TW.mv.label, TW.mv.bar, TW.mv.num, layout = wibox.layout.fixed.vertical },
+	valign = "center", widget = wibox.container.place })
+TW.mv.label:buttons(awful.button({}, 1, function() TW.mv.toggle_mute() end))
+TW.mv.row:connect_signal("mouse::enter", function() TW.mv.hover = true; TW.mv.render() end)
+TW.mv.row:connect_signal("mouse::leave", function() if not TW.mv.dragging then TW.mv.hover = false; TW.mv.render() end end)
+TW.mv.row:buttons(gears.table.join(
+	awful.button({}, 4, function() if TW.mv.pct then TW.snd.play("drag", 0.05); TW.mv.set(TW.mv.pct + 5, true) end end),
+	awful.button({}, 5, function() if TW.mv.pct then TW.snd.play("drag", 0.05); TW.mv.set(TW.mv.pct - 5, true) end end)))
 -- the card's title: same font as everything else, scrolling (with faded edges) when long
 _np.card_title_box = (function()
 	local W = math.floor(_np_char_w * 34 + 0.5)
@@ -4479,11 +5039,28 @@ _np.card_title_box = (function()
 	box.scroller = sc
 	return box
 end)()
+-- a browser's picture-in-picture video plays at the bottom of the card (see pip.lua)
+TW.pip = require("configuration.pip")(C, {
+	toggle = np_cmd("play-pause"),
+	seek_by = function(d)
+		TW.snd.play("drag", 0.05)
+		pctl("position", math.abs(d) .. (d < 0 and "-" or "+"))
+		gears.timer.start_new(0.15, function() np_query(); return false end)
+	end,
+	seek_to = function(f)
+		if _np.len <= 0 then return end
+		_np.pos = f * _np.len
+		pctl("position", string.format("%.2f", _np.pos))
+		gears.timer.start_new(0.15, function() np_query(); return false end)
+	end,
+	state = function() return _np.pos or 0, _np.len or 0, _np.status == "Playing" end,
+	font = FONT,
+})
 local _np_card = awful.popup({
 	visible = false, ontop = true, type = "tooltip", bg = C.bg, border_width = 0,
 	shape = function(cr, w, h) gears.shape.rounded_rect(cr, w, h, 6) end, -- same as every hover window
 	widget = {
-		{
+		TW.size_lock(wibox.widget({ {
 			{ _cd, valign = "center", widget = wibox.container.place },
 			{
 				_card_head,
@@ -4500,13 +5077,23 @@ local _np_card = awful.popup({
 				},
 				layout = wibox.layout.fixed.vertical,
 			},
+			TW.mv.row, -- the player's volume: a slim vertical fader down the right edge
 			spacing = 18,
 			layout = wibox.layout.fixed.horizontal,
-		},
+		}, TW.pip.widget, layout = wibox.layout.fixed.vertical })),
 		left = 14, right = 18, top = 14, bottom = 14, widget = wibox.container.margin,
 	},
 })
+_np_card._lock = _np_card.widget.widget -- (the size lock inside its margin)
 _cd.card = _np_card -- for the tilt timer, defined above the card
+TW.np_card, TW.cd = _np_card, _cd -- (testing)
+-- picture-in-picture opening / closing: the card takes / gives back the room for it (the
+-- one time it's allowed to change size: there's a video in it now, or there isn't)
+TW.pip.module.on_change = function(has)
+	TW.pip.refresh()
+	_np_card._lock:relock()
+	TW.pip.set_shown(has and _np_card.visible)
+end
 local _art_request
 -- centre-crop to a square (drops the grey bars browsers add) and scale to the card size, once per cover
 -- local files (browsers) are re-converted every time: the same path holds each new cover
@@ -4579,10 +5166,11 @@ local function card_render()
 	end
 	if _np.status == "" then
 		_card_head.left:set_markup(tip_title(ic(MI.note, C.muted), "Now playing"))
-		_card_head.status:set_markup(fg(C.lavender, " [idle]"))
-		_card_head.player:set_markup("")
+		-- same lines, same places as a playing song — just placeholders in them
+		_card_head.status:set_markup(fg(C.muted, " idle   "))
+		_card_head.player:set_markup(fg(C.faint, " · —"))
 		_card_title:set_markup(fg(C.muted, "<b>nothing is playing rn...</b>"))
-		_card_text:set_markup(fg(C.accent, "artist  —") .. "\n" .. fg(C.muted, "album   —"))
+		_card_text:set_markup(fg(C.faint, "no artist") .. "\n" .. fg(C.faint, "<i>no album</i>"))
 		_card_pos:set_markup(fg(C.muted, "--:--"))
 		_card_seek:set_markup(bar(0, C.lavender, CARD_CELLS))
 		_card_time:set_markup(fg(C.muted, "--:--"))
@@ -4603,7 +5191,8 @@ local function card_render()
 	end
 	_card_title:set_markup("<b>" .. fg(C.bright, esc(_np.title)) .. "</b>")
 	local sub = fg(C.blue, esc(cut(_np.artist ~= "" and _np.artist or "unknown artist", 40)))
-	if _np.album ~= "" then sub = sub .. "\n" .. fg(C.lavender, "<i>" .. esc(cut(_np.album, 40)) .. "</i>") end
+	-- always two lines (artist, album), so a song without an album doesn't shrink the card
+	sub = sub .. "\n" .. (_np.album ~= "" and fg(C.lavender, "<i>" .. esc(cut(_np.album, 40)) .. "</i>") or fg(C.faint, "<i>no album</i>"))
 	_card_text:set_markup(sub)
 	local known = _np.len > 0
 	local pct = known and (_np.pos / _np.len * 100) or 0
@@ -4626,18 +5215,44 @@ make_draggable(_card_seek, CARD_CELLS, function(f, final)
 	np_render_progress()
 	if final then pctl("position", string.format("%.2f", _np.pos)) end
 end, _np_card)
+-- the fader: press / drag up and down the column
+TW.mv.bar:connect_signal("button::press", function(_, _, ly, button, _, res)
+	if button ~= 1 or not res or not TW.mv.pct then return end
+	local h = res.widget_height or res.height
+	local origin = mouse.coords().y - ly
+	local function frac(y) return math.max(0, math.min(1, 1 - (y - origin) / math.max(1, h))) end
+	_np_card._dragging = true
+	TW.mv.dragging = true
+	TW.mv.set(frac(mouse.coords().y) * 100, false)
+	mousegrabber.run(function(m)
+		if m.buttons[1] then TW.mv.set(frac(m.y) * 100, false); return true end
+		_np_card._dragging, TW.mv.dragging = false, false
+		TW.mv.set(frac(m.y) * 100, true)
+		local mw = mouse.current_widget
+		if mw ~= TW.mv.bar then TW.mv.hover = false; TW.mv.render() end
+		return false
+	end, "sb_v_double_arrow")
+end)
+do
+	local wbc
+	TW.mv.bar:connect_signal("mouse::enter", function() local wb = mouse.current_wibox; if wb then wbc = { wb, wb.cursor }; wb.cursor = "sb_v_double_arrow" end end)
+	TW.mv.bar:connect_signal("mouse::leave", function() if wbc then wbc[1].cursor = wbc[2] or "left_ptr" end end)
+end
 attach_popup({ _np.controls, _np_faded }, _np_card, {
 	on_show = function()
 		_cd._t_last = nil
 		_cd.tilt_timer:again()
 		gears.timer.delayed_call(_np.on_change) -- the card is visible by the time artwork loads
+		TW.mv.read(true)
+		TW.pip.refresh(); TW.pip.set_shown(true)
 	end,
 	on_hide = function()
 		if _cd_timer.started then _cd_timer:stop() end
 		if _np.status == "" then _cd._vel = 0 end
 		_cd.tilt_timer:stop(); _cd._tx, _cd._ty, _cd._t_last = 0, 0, nil
+		TW.pip.set_shown(false)
 	end,
-	refresh = card_render,
+	refresh = function() card_render(); TW.mv.read() end,
 })
 
 -- the CD as a control:
@@ -4827,7 +5442,7 @@ local systray = (function() -- own function scope, so its locals don't count tow
 		for i, mark in ipairs(slot_marks) do mark.visible = i > n end -- only empty slots show the shade
 	end
 
-	local title, count = textbox(), textbox()
+	local title, count = TW.title_fx(textbox()), textbox()
 	title:set_markup(tip_title(ic("\u{f009}", C.accent), "Tray")) -- same title style as every window
 	local procs = require("configuration.tray_procs")({
 		C = C, fg = fg, esc = esc, ic = ic, font = FONT, lerp_hex = lerp_hex, hover_fx = hover_fx,
@@ -4919,7 +5534,7 @@ local systray = (function() -- own function scope, so its locals don't count tow
 		{ procs.widget, top = 6, widget = wibox.container.margin },
 		hist_wrap,
 		layout = wibox.layout.fixed.vertical,
-	}))
+	}), { relock = true }) -- (history / processes differ between openings; never resized while open)
 	attach_popup({ button }, pop, {
 		click_only = true,
 		on_show = function()
@@ -4949,7 +5564,7 @@ local systray = (function() -- own function scope, so its locals don't count tow
 	button:buttons(gears.table.join(awful.button({}, 1, function()
 		if pop.visible then pop._close() else pop._show(button) end
 	end)))
-	TW.tray_pop, TW.tray_button = pop, button
+	TW.tray_pop, TW.tray_button, TW.tray_procs = pop, button, procs
 	return button
 end)()
 
@@ -4995,7 +5610,7 @@ return {
 	animate = animate,
 	-- building blocks for cards defined in other files
 	helpers = { make_draggable = make_draggable, bar = bar, hline = hline, tip_title = tip_title, pad = pad,
-		dimz = dimz, lerp_hex = lerp_hex, new_popup = new_popup, attach_popup = attach_popup, textbox = textbox },
+		dimz = dimz, lerp_hex = lerp_hex, new_popup = new_popup, title_fx = TW.title_fx, attach_popup = attach_popup, textbox = textbox },
 	close_popups = function() for _, p in ipairs(_all_popups) do if p.visible and p._close then p._close() end end end,
 	mytextclock = mytextclock,
 	weatherwidget = weatherwidget,

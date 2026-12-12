@@ -612,7 +612,7 @@ function hist_view:layout(_, width, height)
 	return placements
 end
 
-local hist_header, hist_range = label(1), label(1)
+local hist_header, hist_range = H.title_fx(label(1)), label(1)
 hist_header:set_markup(fg(C.text, "<b>notifications</b>"))
 local update_range
 local confirming = false
@@ -630,19 +630,110 @@ local function hist_scroll(delta)
 		update_range()
 	end)
 end
+-- clear: one tile in the tray's tile style, [░ 󰆴 clear ░]. Clicked, it turns into
+-- [░ ✓ sure? ░] in the same spot and size (red, a line under it draining over 4 s, then it
+-- goes back by itself) and a small [✕] slides in on its left to back out.
 local update_clear
-local clear = button("clear all", C.grey, function() confirming = true; update_clear() end)
-local erase = button("clear", C.red, function()
+local CONFIRM_SECS = 4
+local function tile(face, width)
+	local tb = label(1)
+	tb.align = "center"
+	local w = wibox.container.background(margin(tb, 2, 2, 0, 0))
+	w.forced_width = width
+	local level, owner = 0, { _fps = 60 }
+	w._drain = nil -- 0..1 left of the confirm window (draws the draining line)
+	local function paint(p)
+		level = p or level
+		local icon, text, col = face()
+		local rich, hot = CU.rich(col), CU.hot(col)
+		local cur = H.lerp_hex(rich, hot, level)
+		w.bg = H.lerp_hex(C.bg, cur, CU.FILL_REST + (CU.FILL_HOVER - CU.FILL_REST) * level)
+		local sh = ({ "░", "▒", "▓" })[math.min(3, 1 + math.floor(level * 2.999))]
+		local sc = H.lerp_hex(H.lerp_hex(rich, "#000000", CU.SHADE_DIM), hot, level)
+		local bc = H.lerp_hex(H.lerp_hex(rich, "#000000", CU.BRACKET_DIM), hot, level)
+		tb:set_markup(fg(bc, "<b>[</b>") .. fg(sc, sh) .. " " .. comp.ic(icon, cur) .. (text ~= "" and (" " .. fg(cur, "<b>" .. text .. "</b>")) or "")
+			.. " " .. fg(sc, sh) .. fg(bc, "<b>]</b>"))
+		w._cur = cur
+		w:emit_signal("widget::redraw_needed")
+	end
+	w:set_bgimage(function(_, cr, width_, height)
+		if width_ <= 4 then return end
+		if w._drain then -- the confirm window running out
+			cr:set_source(gears.color(w._cur or C.red))
+			cr:rectangle(2, height - 1.5, (width_ - 4) * w._drain, 1.5)
+			cr:fill()
+		elseif level > 0.01 then
+			cr:set_source(gears.color(string.format("%s%02x", w._cur or C.grey, math.floor(115 * level + 0.5))))
+			cr:rectangle(2, height - 1, width_ - 4, 1)
+			cr:fill()
+		end
+	end)
+	w:connect_signal("mouse::enter", function()
+		animate(owner, level, 1, 0.16, paint)
+		local wb = mouse.current_wibox
+		if wb then w._cw, w._oc = wb, wb.cursor; wb.cursor = "hand2" end
+	end)
+	w:connect_signal("mouse::leave", function()
+		animate(owner, level, 0, 0.22, paint)
+		if w._cw then w._cw.cursor = w._oc or "left_ptr" end
+	end)
+	w.paint = paint
+	paint(0)
+	return w
+end
+-- both faces of the clear tile take the same width (the wider one, measured), so the swap
+-- never moves anything
+local function face_w(icon, text)
+	local t = wibox.widget({ font = FONT, widget = wibox.widget.textbox })
+	t:set_markup("<b>[</b>▓ " .. comp.ic(icon, C.text) .. (text ~= "" and (" <b>" .. text .. "</b>") or "") .. " ▓<b>]</b>")
+	return math.ceil(t:get_preferred_size(screen.primary)) + 8
+end
+local TILE_W = math.max(face_w("\u{f1f8}", "clear"), face_w("\u{f00c}", "sure?"))
+local confirm_t, confirm_timer
+local clear = tile(function()
+	if confirming then return "\u{f00c}", "sure?", C.red end
+	return "\u{f1f8}", "clear", C.grey
+end, TILE_W)
+local cancel = tile(function() return "\u{f00d}", "", C.grey end, face_w("\u{f00d}", ""))
+cancel.visible = false
+local function end_confirm()
+	confirming = false
+	confirm_t = nil
+	if confirm_timer then confirm_timer:stop() end
+	clear._drain = nil
+	update_clear()
+end
+confirm_timer = gears.timer({ timeout = 1 / 30, callback = function()
+	if not confirm_t then confirm_timer:stop(); return end
+	local left = 1 - (now() - confirm_t) / CONFIRM_SECS
+	if left <= 0 then end_confirm(); return end
+	clear._drain = left
+	clear:emit_signal("widget::redraw_needed")
+end })
+clear:buttons(awful.button({}, 1, nil, function()
+	if #N.history == 0 then return end
+	if not confirming then
+		snd.play("click_soft", 0.05)
+		confirming, confirm_t = true, now()
+		confirm_timer:again()
+		update_clear()
+		-- the [✕] slides in from the clear tile's edge
+		cancel.opacity = 0
+		animate(cancel, 0, 1, 0.18, function(v) cancel.opacity = v; cancel:emit_signal("widget::redraw_needed") end)
+		return
+	end
 	snd.play("clear")
 	for _, entry in ipairs(N.history) do entry.n.history_entry = nil end
 	N.history = {}
 	stop_scrolling()
-	hist_offset, hist_target, confirming = 0, 0, false
+	hist_offset, hist_target = 0, 0
+	end_confirm()
 	hist_render()
-end)
-local cancel = button("cancel", C.grey, function() confirming = false; update_clear() end)
-local confirmation = wibox.layout.fixed.horizontal(erase, cancel)
-local clear_controls = wibox.layout.fixed.horizontal(clear, confirmation)
+end))
+cancel:buttons(awful.button({}, 1, nil, function() snd.play("click_soft", 0.05); end_confirm() end))
+local clear_controls = wibox.layout.fixed.horizontal(cancel, clear)
+N._clear_tiles = { clear = clear, cancel = cancel } -- (testing)
+clear_controls.spacing = 4
 -- header: "notifications (4)"; the count lives here rather than in the footer
 local function header_markup()
 	local n = #N.history
@@ -650,8 +741,9 @@ local function header_markup()
 end
 update_clear = function()
 	hist_header:set_markup(confirming and fg(C.red, "<b>clear history?</b>") or header_markup())
-	clear.visible = #N.history > 0 and not confirming
-	confirmation.visible = #N.history > 0 and confirming
+	clear.visible = #N.history > 0
+	cancel.visible = #N.history > 0 and confirming
+	clear.paint()
 end
 local prev = button("<", C.accent, function() hist_scroll(-hist_height + LH) end)
 local next_page = button(">", C.accent, function() hist_scroll(hist_height - LH) end)
@@ -732,7 +824,7 @@ function N.history_show()
 end
 function N.history_hide()
 	hist_shown = false
-	confirming = false
+	if confirming then end_confirm() end
 	stop_scrolling()
 	if hist_timer.started then hist_timer:stop() end
 end

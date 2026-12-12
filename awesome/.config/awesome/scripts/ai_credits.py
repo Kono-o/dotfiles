@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read Codex and Claude Code account usage without printing or storing credentials."""
+"""Read Codex, Claude Code, opencode and Antigravity usage without printing or storing credentials."""
 
 import datetime as dt
 import json
@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import time
+import re
+import concurrent.futures as futures
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -176,6 +178,7 @@ def claude_usage():
 		credentials = json.loads(path.read_text(encoding="utf-8"))
 		oauth = credentials.get("claudeAiOauth") or {}
 		token = oauth.get("accessToken")
+		plan = claude_plan(oauth)
 		if not token:
 			return {"id": "claude", "ok": False, "error": "Usage unavailable · check Claude Code sign-in"}
 
@@ -218,7 +221,7 @@ def claude_usage():
 				"used_credits": extra.get("used_credits"),
 				"monthly_limit": extra.get("monthly_limit"),
 			}
-		return {"id": "claude", "ok": True, "windows": windows, "extra_usage": extra_usage}
+		return {"id": "claude", "ok": True, "plan": plan, "windows": windows, "extra_usage": extra_usage}
 	except urllib.error.HTTPError as error:
 		message = "Usage unavailable · refresh Claude Code sign-in" if error.code in (401, 403) else "Usage rate limited" if error.code == 429 else "Usage service unavailable (HTTP " + str(error.code) + ")"
 		retry_after = number(error.headers.get("Retry-After")) if error.headers else None
@@ -235,10 +238,109 @@ def claude_usage():
 		return {"id": "claude", "ok": False, "error": "Usage unavailable · " + message}
 
 
+def claude_plan(oauth):
+	"""The subscription's name only (e.g. "Max 20x"), never anything else from the file."""
+	kind = oauth.get("subscriptionType")
+	tier = oauth.get("rateLimitTier") or ""
+	if not isinstance(kind, str) or not kind:
+		return None
+	name = kind.replace("_", " ").title()
+	match = re.search(r"(\d+)x", tier if isinstance(tier, str) else "")
+	return name + (" " + match.group(1) + "x" if match else "")
+
+
+def opencode_usage():
+	"""opencode has no quota: today's and this week's spend, steps and tokens, and the top model."""
+	command = shutil.which("opencode") or str(Path.home() / ".opencode" / "bin" / "opencode")
+	if not Path(command).is_file():
+		return {"id": "opencode", "ok": False, "error": "opencode not installed"}
+
+	def stats(days):
+		out = subprocess.run([command, "stats", "--days", str(days), "--models", "--json"], capture_output=True,
+			text=True, timeout=15, cwd=str(Path.home()))
+		return json.loads(out.stdout)
+
+	try:
+		today, week = stats(0), stats(7)
+		# steps per day for the last 7 days (oldest first), for the card's sparkline
+		import datetime
+		by_day = {a.get("date"): a.get("steps") or 0 for a in week.get("activity") or []}
+		day0 = datetime.date.today()
+		days = [by_day.get((day0 - datetime.timedelta(days=k)).isoformat(), 0) for k in range(6, -1, -1)]
+
+		def period(label, data):
+			tokens = data.get("tokens") or {}
+			total = sum(number(tokens.get(k)) or 0 for k in ("input", "output", "reasoning"))
+			return {"label": label, "cost": number(data.get("cost")) or 0, "steps": data.get("steps") or 0,
+				"tokens": total, "sessions": data.get("sessions") or 0}
+
+		models = week.get("models") or []
+		steps = sum(m.get("steps") or 0 for m in models) or 1
+		top = max(models, key=lambda m: m.get("steps") or 0) if models else None
+		names = {"opencode": "Zen"}
+		providers = sorted({names.get((m.get("model") or {}).get("providerID"), ((m.get("model") or {}).get("providerID") or "").title())
+			for m in models if (m.get("model") or {}).get("providerID")})
+		return {
+			"id": "opencode", "ok": True,
+			"plan": " + ".join(providers) or None,
+			"periods": [period("today", today), period("7 days", week)],
+			"days": days, "streak": week.get("streak") or 0,
+			"top": {"model": (top.get("model") or {}).get("id"), "share": round(100 * (top.get("steps") or 0) / steps)} if top else None,
+		}
+	except Exception as error:
+		return {"id": "opencode", "ok": False, "error": "opencode stats failed · " + (str(error).strip() or "no output")}
+
+
+def antigravity_usage():
+	"""Antigravity (agy) logs its quota lookups; read the latest outcome from there."""
+	base = Path.home() / ".gemini" / "antigravity-cli"
+	if not base.is_dir():
+		return {"id": "antigravity", "ok": False, "error": "Antigravity not installed"}
+	conversations = len(list((base / "conversations").glob("*"))) if (base / "conversations").is_dir() else 0
+	logs = sorted((base / "log").glob("cli-*.log"))
+	last_used = int(logs[-1].stat().st_mtime) if logs else None
+	info = {"id": "antigravity", "conversations": conversations, "last_used": last_used}
+	status = None
+	for log in reversed(logs[-3:]):
+		try:
+			text = log.read_text(encoding="utf-8", errors="replace")
+		except OSError:
+			continue
+		if "retrieveUserQuotaSummary" not in text and "quota summary" not in text:
+			continue
+		if "VALIDATION_REQUIRED" in text or "Verify your account" in text:
+			status = "verify"
+		elif "PERMISSION_DENIED" in text:
+			status = "denied"
+		fractions = [number(v) for v in re.findall(r'"remainingFraction"\s*:\s*([0-9.]+)', text)]
+		fractions = [f for f in fractions if f is not None]
+		if fractions:
+			info.update({"ok": True, "windows": [{"label": "quota", "used_percent": 100 - 100 * min(fractions)}]})
+			return info
+		break
+	if status == "verify":
+		info.update({"ok": False, "error": "hidden · account needs verifying", "hint": "open agy and verify your Google account"})
+	elif status == "denied":
+		info.update({"ok": False, "error": "Quota request was refused", "hint": "sign in again with agy login"})
+	else:
+		info.update({"ok": False, "error": "No quota reported yet", "hint": "run agy once to fetch it"})
+	return info
+
+
 def main():
+	jobs = (codex_usage, claude_usage, opencode_usage)
+	if "--stream" in sys.argv:
+		# one JSON line per provider, as each one finishes (the card fills in as they land)
+		with futures.ThreadPoolExecutor(len(jobs)) as pool:
+			for done in futures.as_completed([pool.submit(job) for job in jobs]):
+				sys.stdout.write(json.dumps(done.result(), separators=(",", ":")) + "\n")
+				sys.stdout.flush()
+		return
+	with futures.ThreadPoolExecutor(len(jobs)) as pool:
+		providers = list(pool.map(lambda job: job(), jobs))
 	result = {
 		"updated_at": int(time.time()),
-		"providers": [codex_usage(), claude_usage()],
+		"providers": providers,
 	}
 	sys.stdout.write(json.dumps(result, separators=(",", ":")))
 

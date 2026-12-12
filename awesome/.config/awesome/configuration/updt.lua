@@ -895,6 +895,7 @@ function M.close()
 	M._tick_stop()
 end
 local function on_key(mods, key, event)
+	if require("configuration.passkeys")(mods, key, event) then return end
 	if event ~= "press" then return end
 	if M.auth then M.auth_key(key, mods); return end
 	if key == "Escape" or key == "q" then M.close()

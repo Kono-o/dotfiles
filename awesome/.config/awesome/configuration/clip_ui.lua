@@ -1399,6 +1399,7 @@ function M.open()
 	blink:again()
 	kick()
 	local function on_key(mods, key, event)
+		if require("configuration.passkeys")(mods, key, event) then return end
 		if event ~= "press" or state.closing then return end
 		local ctrl, super = false, false
 		for _, m in ipairs(mods) do if m == "Control" then ctrl = true elseif m == "Mod4" then super = true end end

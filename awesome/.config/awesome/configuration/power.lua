@@ -284,7 +284,8 @@ function M.ask(key)
 	box.y = s.geometry.y + math.floor((s.geometry.height - box.height) / 2.05) -- about centre
 	box.visible = true
 	tick:again()
-	state.grabber = awful.keygrabber.run(function(_, k, event)
+	state.grabber = awful.keygrabber.run(function(mods, k, event)
+		if require("configuration.passkeys")(mods, k, event) then return end
 		if event ~= "press" then return end
 		if k == "Escape" then M.cancel()
 		elseif k == "Return" or k == "KP_Enter" then fire() end

@@ -53,10 +53,12 @@ return function(s, group)
 	local function cur() return s.selected_tag end
 
 	-- ── header ──
-	local head = tb()
+	local head = H.title_fx(tb())
+	-- (a parked picture-in-picture window is sticky: it isn't really on any workspace)
+	local function count(t) local n = 0; for _, c in ipairs(t:clients()) do if not c.pip then n = n + 1 end end; return n end
 	local function render_head()
 		local t = cur()
-		local n = t and #t:clients() or 0
+		local n = t and count(t) or 0
 		local left = ic("\u{f00a}", C.accent) .. "  " .. fg(C.bright, "<b>workspace " .. esc(t and t.name or "-") .. "</b>")
 		local right = fg(C.muted, n .. (n == 1 and " window" or " windows")) .. fg(C.faint, " · ") .. fg(C.accent, lname(t and t.layout))
 		head:set_markup(left .. string.rep(" ", math.max(1, CW - vlen(left) - vlen(right) - 1)) .. right)
@@ -95,7 +97,7 @@ return function(s, group)
 	end
 	render_grid = function()
 		for _, c in ipairs(cells) do
-			local t, n = c.t, #c.t:clients()
+			local t, n = c.t, count(c.t)
 			local name = esc(t.name)
 			local fill, m = CU.tag(name, t, c.hover, TAG_ACTIVE, C, fg, H.lerp_hex)
 			c.pill.bg = fill
@@ -346,7 +348,7 @@ return function(s, group)
 		strategy = "exact", width = math.ceil(CW * CHW) + 2,
 		widget = wibox.container.constraint,
 	})
-	pop = H.new_popup(layout)
+	pop = H.new_popup(layout, { relock = true }) -- (window list differs per opening; fixed while open)
 	H.attach_popup({ group }, pop, {
 		interval = 1,
 		refresh = function()

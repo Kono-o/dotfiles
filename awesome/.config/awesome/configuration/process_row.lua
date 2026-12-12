@@ -25,6 +25,23 @@ function M.progress(fx)
 	if p >= 1 then return nil end
 	return math.max(0, p)
 end
+-- rows cascading in (a list switching content: search on / off, a new page): each row fades
+-- up a beat after the one above it. M.cascade(rows) starts it; M.entering(rows) while it runs
+local ENTER = 0.22
+function M.cascade(rows)
+	local t = now()
+	for i, r in ipairs(rows) do r.enter_t0 = t + (i - 1) * 0.03 end
+end
+function M.entering(rows)
+	for _, r in ipairs(rows) do if r.enter_t0 and now() - r.enter_t0 < ENTER then return true end end
+	return false
+end
+local function enter_k(r)
+	if not r.enter_t0 then return 1 end
+	local k = (now() - r.enter_t0) / ENTER
+	if k >= 1 then r.enter_t0 = nil; return 1 end
+	return k <= 0 and 0 or 1 - (1 - k) ^ 3
+end
 -- a ~60 fps redraw loop that runs only while `busy()` says an effect is playing
 function M.ticker(redraw, busy)
 	local t
@@ -94,6 +111,20 @@ setmetatable(M, { __call = function(_, h, textbox)
 			or fg(ink or C.text, mb >= 1024 and string.format("%4.1fG", mb / 1024) or string.format("%4.0fM", mb)))
 			or fg(ink or down_col, "  \u{f011}  ")) -- power-off icon
 		r.count:set_markup(action)
+		r.wrap.opacity = r.wrap.opacity * enter_k(r)
+	end
+	-- an empty slot: same size and frame as a row, dim, optionally with a short note in it
+	-- (lists keep a fixed number of rows, so a short list never shrinks its window)
+	function r.blank(note)
+		local rich = CU.rich(C.accent)
+		local dim = mix(rich, "#000000", 0.7)
+		r.box.bg = mix(C.bg, rich, CU.FILL_DIM * 0.6)
+		r.lb:set_markup(fg(dim, "[") .. fg(dim, " "))
+		r.rb:set_markup(fg(dim, " ") .. fg(dim, "]"))
+		r.name:set_markup(note and fg(C.faint, note) or "")
+		r.cpu:set_markup(""); r.ram:set_markup(""); r.count:set_markup("")
+		r.wrap.opacity = enter_k(r)
+		r.box:emit_signal("widget::redraw_needed")
 	end
 	return r
 end })

@@ -7,7 +7,7 @@ local decode = has_lpeg and fast_json.decode or json.decode
 local M = {
 	assets = {
 		{ id = "btc", label = "BTC", name = "Bitcoin", symbol = "BTC-USD", unit = "$" },
-		{ id = "inr", label = "USD/INR", name = "USD to INR", symbol = "INR=X", unit = "₹" },
+		{ id = "inr", label = "INR", name = "USD to INR", symbol = "INR=X", unit = "₹" },
 		{ id = "gold", label = "Gold", name = "Gold futures", symbol = "GC=F", unit = "$" },
 		{ id = "nifty", label = "Nifty", name = "Nifty 50", symbol = "^NSEI", unit = "" },
 		{ id = "sp", label = "S&P", name = "S&P 500", symbol = "^GSPC", unit = "" },

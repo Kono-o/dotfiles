@@ -1025,6 +1025,7 @@ function M.open(mode)
 	blink = blink or gears.timer({ timeout = 0.53, callback = function() cursor_on = not cursor_on; M.render() end })
 	blink:again()
 	grabber = awful.keygrabber.run(function(mods, key, event)
+		if require("configuration.passkeys")(mods, key, event) then return end
 		if event ~= "press" or state.closing then return end
 		local ctrl, super = false, false
 		for _, m in ipairs(mods) do
