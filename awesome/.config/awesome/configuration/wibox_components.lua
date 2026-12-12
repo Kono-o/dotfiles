@@ -4472,6 +4472,16 @@ function _cd:draw(_, cr, w, h)
 	TW.cd_cairo = L
 	local TAU = 2 * math.pi
 	local phi = -2.3 + (tx - ty) * 0.9 -- light direction
+	-- tilting slides the rainbow along a little (like turning a real disc under a lamp) and,
+	-- while it moves, the sheen brightens a touch, settling once the disc holds still
+	local tnow = now()
+	local dtt = math.max(1 / 120, tnow - (self._tilt_t or tnow))
+	local spd = math.sqrt((tx - (self._ptx or tx)) ^ 2 + (ty - (self._pty or ty)) ^ 2) / dtt
+	self._ptx, self._pty, self._tilt_t = tx, ty, tnow
+	self._strobe = math.min(1, (self._strobe or 0) * 0.88 + spd * 0.1)
+	local strobe = self._strobe
+	local hue_shift = tx * 0.95 + ty * 0.7
+	local bands = 1.25 + 0.8 * amt + 0.3 * strobe
 	local function hsv(hh, sat, v)
 		local i = math.floor(hh * 6); local f = hh * 6 - i
 		local p_, q, t_ = v * (1 - sat), v * (1 - f * sat), v * (1 - (1 - f) * sat)
@@ -4502,7 +4512,7 @@ function _cd:draw(_, cr, w, h)
 				local g = L.RadialPattern(0, 0, r0, 0, 0, r1)
 				for k = 0, 5 do
 					local t = k / 5
-					local R, G, B = hsv((t * 1.25 + d * 1.6 + (am > phi and 0.5 or 0)) % 1, sat, 1)
+					local R, G, B = hsv((t * bands + d * 1.6 + hue_shift + (am > phi and 0.5 or 0)) % 1, sat, 1)
 					g:add_color_stop_rgba(t, R, G, B, strength * I * (0.35 + 0.65 * t))
 				end
 				ring_path(r0, r1, a0, a1 + 0.004)
@@ -4591,7 +4601,7 @@ function _cd:draw(_, cr, w, h)
 		v:add_color_stop_rgba(0, 0, 0, 0, 0)
 		v:add_color_stop_rgba(1, 0, 0, 0, 0.22)
 		cr:set_source(v); cr:paint()
-		sheen(METAL, ART, 0.15 + 0.12 * amt, 0.75, 0.34)
+		sheen(METAL, ART, 0.17 + 0.12 * amt + 0.12 * strobe, 0.8, 0.34 + 0.07 * amt)
 	end
 	-- the clear outer edge: polycarbonate, lit on the side facing the light
 	ring_path(ART, r, 0, TAU)
