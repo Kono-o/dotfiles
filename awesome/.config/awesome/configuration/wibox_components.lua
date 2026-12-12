@@ -1324,7 +1324,17 @@ do
 		details = {}
 		if not _wx then
 			details[1] = fg(C.muted, "weather loading…")
-			bottom.visible = false
+			-- the forecast keeps its place while loading: same header, each column a
+			-- 4-line shimmering placeholder, so the card is its final size from the start
+			fc_head:set_markup(sec({ { m = tag("next hours", C.green) }, { upto = CAL_W + 2, j = "┴" }, { upto = 31, j = "┬" },
+				{ m = " " .. tag("next days", C.yellow) }, { upto = W } }))
+			for i, b in ipairs(hours) do
+				b:set_markup(table.concat({ TW.shimmer(3, i * 3), TW.shimmer(2, i * 3 + 2), TW.shimmer(3, i * 3 + 4), TW.shimmer(3, i * 3 + 6) }, "\n"))
+			end
+			for i, b in ipairs(days) do
+				b:set_markup(table.concat({ TW.shimmer(5, i * 4), TW.shimmer(2, i * 4 + 2), TW.shimmer(5, i * 4 + 4), TW.shimmer(3, i * 4 + 6) }, "\n"))
+			end
+			bottom.visible = true
 			return
 		end
 		local cur = _wx.cur
@@ -3816,7 +3826,7 @@ do
 end
 
 -- hover window: title, the draggable level bar, then device / format / per-app / mic details
-local _vol_hover = new_popup(wibox.widget({
+local _vol_hover = new_popup(wibox.widget({ wibox.widget({
 	_vh_top,
 	{
 		{ markup = fg(C.muted, pad("level", 9)), font = FONT, widget = wibox.widget.textbox },
@@ -3832,7 +3842,10 @@ local _vol_hover = new_popup(wibox.widget({
 	MIC.card_name,
 	spacing = 2,
 	layout = wibox.layout.fixed.vertical,
-}))
+	-- a fixed width (the bar row's 36 cells): long device / port names are cut, never widen it
+}), strategy = "exact", widget = wibox.container.constraint,
+	width = math.ceil((9 + VOL_HOVER_CELLS + 2 + 1 + 4) * wibox.widget({ font = FONT, text = string.rep("x", 20),
+		widget = wibox.widget.textbox }):get_preferred_size(screen.primary) / 20) + 8 }))
 make_draggable(MIC.card_bar, VOL_HOVER_CELLS, function(f, final)
 	local v = math.floor(f * 100 + 0.5)
 	MIC.dragging = not final
@@ -3892,7 +3905,15 @@ do
 	end
 	local function details()
 		local L = {}
-		if not VD then return { fg(C.muted, "reading…") } end
+		if not VD then
+			-- not read yet: the same rows as the real thing, shimmering, so the window is its
+			-- final size from the first open after a restart
+			local sh = TW.shimmer
+			MIC.card_name:set_markup(pad("", 9) .. sh(20, 9))
+			return { tip_row("channels", sh(24, 0)), tip_row("gain", sh(9, 3)), RULE,
+				tip_row("output", sh(VH_WIDTH - 12, 5)), tip_row("port", sh(22, 7)),
+				tip_row("format", sh(VH_WIDTH - 14, 9)), RULE }
+		end
 		local sink
 		for _, s in ipairs(VD.sinks) do if s.name == VD.sink then sink = s end end
 		if sink then
@@ -3924,15 +3945,16 @@ do
 				else others[#others + 1] = port.description end
 			end
 			if active then
-				L[#L + 1] = tip_row("port", fg(C.accent, esc(active))
-					.. (#others > 0 and fg(C.muted, esc("  (also " .. table.concat(others, ", ") .. ")")) or ""))
+				local also = #others > 0 and ("  (also " .. table.concat(others, ", ") .. ")") or ""
+				also = fit(also, math.max(0, VH_WIDTH - 9 - utf8.len(active)))
+				L[#L + 1] = tip_row("port", fg(C.accent, esc(fit(active, VH_WIDTH - 9))) .. fg(C.muted, esc(also)))
 			end
 			local fmt, chn, rate = (sink.sample_specification or ""):match("(%S+)%s+(%d+)ch%s+(%d+)Hz")
-			local lat = sink.latency and tonumber(sink.latency.actual)
 			if fmt then
 				L[#L + 1] = tip_row("format", fg(C.text, fmt) .. fg(C.faint, " · ") .. fg(C.text, chn .. "ch")
 					.. fg(C.faint, " · ") .. fg(C.text, string.format("%g kHz", tonumber(rate) / 1000))
-					.. (lat and (fg(C.faint, " · ") .. fg(C.text, string.format("%d ms", math.floor(lat / 1000 + 0.5)))) or ""))
+					) -- (no latency: PulseAudio's figure is its timer-based buffer — up to ~2 s while
+					--  something plays — not the delay you hear; each app asks for, and gets, its own)
 			end
 		end
 		L[#L + 1] = tip_rule()
@@ -3965,6 +3987,7 @@ do
 		render_text()
 		MIC.output.draw()
 	end
+	TW.vol_hover = _vol_hover -- (testing)
 	attach_popup({ MIC.volgroup }, _vol_hover, {
 		on_show = function() poll(true); poll_timer:again(); MIC.check_mute(); MIC.output.start() end,
 		on_hide = function() poll_timer:stop(); MIC.output.stop() end,

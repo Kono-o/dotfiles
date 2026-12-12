@@ -1,6 +1,6 @@
 -- ── AI usage card (the ✦ on the bar) ─────────────────────────────────────────────────────
 -- Claude Code · Codex · opencode, each with its plan next to its name:
---   ✦  ai usage ─────────────────────────── 2m  [↻ refresh]
+--   activity ─────────────────────────── 2m  [↻ refresh]
 --   ◆ Claude Code · Pro                                   ●
 --     5-hour  [███████████░░░] 89% left  3h 12m
 --     weekly  [█████████████░] 98% left  fri 18:00
@@ -91,6 +91,119 @@ local function shown(key) local r = rows_anim[key]; return r and r.cur or 0 end
 -- ── the card's widgets (built once) ──
 local sections = {}
 local body = wibox.layout.fixed.vertical()
+-- ── github: your contribution graph, above the AIs ──
+--    github · Kono-o                     339 this year · 4 day streak
+--   · • ■ ■ … the last 45 weeks, a column per week: a faint dot for an empty day, a rounded
+--          square for a day with activity — bigger and greener the busier it was
+-- (from `gh api graphql`, refreshed with the AIs, at most every 30 min)
+local GH = { head = line(), data = nil, at = 0, loading = false }
+GH.graph = wibox.widget.base.make_widget(nil, nil, { enable_properties = true })
+do
+	local gsec = wibox.layout.fixed.vertical(GH.head)
+	gsec:add(wibox.container.margin(GH.graph, math.ceil(2 * CHW), 0, 3, 2))
+	GH.lock = comp.TW.size_lock(gsec)
+	-- section headings, like the today card's: a small coloured tag and a rule to the edge
+	function GH.heading(text, col)
+		local t = line()
+		t.forced_width = nil
+		-- (a text rule, the card's width minus the tag: ascii like the today card's heads)
+		t:set_markup(fg(col, "<b>" .. text .. "</b>") .. " " .. fg("#3a4252", string.rep("─", W - 3 - utf8.len(text))))
+		return wibox.container.margin(t, 0, 0, 2, 3)
+	end
+	body:add(GH.lock) -- (its "activity" heading, which carries the refresh button, goes in first below)
+	body:add(wibox.container.margin(GH.heading("ai token limits", C.lavender), 0, 0, 6, 0))
+end
+local GH_WEEKS = W - 2
+local GH_SHADES = { "#0e4429", "#006d32", "#26a641", "#39d353" }
+function GH.graph:fit(_, width)
+	local cell = math.floor((W - 2) * CHW / GH_WEEKS)
+	return GH_WEEKS * cell, 7 * cell
+end
+function GH.graph:draw(_, cr, w, h)
+	local cell = math.floor(w / GH_WEEKS)
+	local d = not GH.pending and GH.data
+	local weeks, level = {}, nil
+	if d then
+		for i = math.max(1, #d.weeks - GH_WEEKS + 1), #d.weeks do weeks[#weeks + 1] = d.weeks[i] end
+		-- levels: quartiles of your non-zero days, like GitHub's own scale
+		local counts = {}
+		for _, wk in ipairs(d.weeks) do for _, day in ipairs(wk) do if day > 0 then counts[#counts + 1] = day end end end
+		table.sort(counts)
+		local function q(f) return counts[math.max(1, math.floor(#counts * f))] or 1 end
+		local q1, q2, q3 = q(0.25), q(0.5), q(0.75)
+		level = function(n) return n <= q1 and 1 or n <= q2 and 2 or n <= q3 and 3 or 4 end
+	end
+	local shimmer = not d and ((now() * 14) % (GH_WEEKS + 16) - 8) or nil
+	for c = 1, GH_WEEKS do
+		for r = 1, 7 do
+			local n = d and weeks[c] and weeks[c][r]
+			local cx, cy = (c - 0.5) * cell, (r - 0.5) * cell
+			if n and n > 0 then
+				local lv = level(n)
+				local sz = cell * (0.42 + 0.14 * lv) -- bigger the busier
+				cr:save(); cr:translate(cx - sz / 2, cy - sz / 2)
+				gears.shape.rounded_rect(cr, sz, sz, sz * 0.3)
+				cr:set_source(gears.color(GH_SHADES[lv])); cr:fill()
+				cr:restore()
+				cr:new_path()
+			elseif n or not d then -- an empty day (or, still loading, a shimmering dot)
+				local col = "#2a3140"
+				if shimmer then
+					local dd = math.abs(c - shimmer)
+					col = dd < 1.5 and "#4a5468" or dd < 3 and "#343c4c" or "#232936"
+				end
+				cr:set_source(gears.color(col))
+				cr:arc(cx, cy, math.max(0.8, cell * 0.09), 0, 2 * math.pi); cr:fill()
+			end
+		end
+	end
+end
+function GH.render()
+	local d = not GH.pending and GH.data
+	GH.graph:emit_signal("widget::redraw_needed")
+	if not d then
+		GH.head:set_markup(ic("\u{f09b}", C.muted) .. "  " .. fg(C.text, "<b>github</b>") .. fg(C.empty, " · ") .. comp.TW.shimmer(18, 2))
+		return
+	end
+	local right = fg(C.text, tostring(d.total)) .. fg(C.muted, " this year")
+		.. (d.streak > 0 and (fg(C.empty, " · ") .. fg(C.green, d.streak .. "d") .. fg(C.muted, " streak")) or "")
+	GH.head:set_markup(ic("\u{f09b}", C.bright) .. "  " .. fg(C.bright, "<b>github</b>") .. fg(C.empty, " · ")
+		.. fg(C.muted, esc(d.login)) .. "  " .. right)
+end
+function GH.fetch(force)
+	if GH.loading or (not force and os.time() - GH.at < 1800) then return end
+	GH.loading = true
+	-- a refresh you asked for shows: the graph goes back to shimmering dots until it lands
+	if force and GH.data then GH.pending = true; GH.render() end
+	awful.spawn.easy_async({ "gh", "api", "graphql", "-f",
+		"query=query{viewer{login contributionsCollection{contributionCalendar{totalContributions weeks{contributionDays{contributionCount date}}}}}}" },
+		function(out)
+			GH.loading = false
+			local was = GH.pending
+			GH.pending = false
+			local ok, j = pcall(json.decode, out)
+			local v = ok and type(j) == "table" and j.data and j.data.viewer
+			if not v then -- failed: put the old graph back
+				if was then GH.render(); if GH.on_data then GH.on_data() end end
+				return
+			end
+			local cal = v.contributionsCollection.contributionCalendar
+			local weeks, flat = {}, {}
+			for _, wk in ipairs(cal.weeks) do
+				local w = {}
+				for _, day in ipairs(wk.contributionDays) do w[#w + 1] = day.contributionCount; flat[#flat + 1] = day.contributionCount end
+				weeks[#weeks + 1] = w
+			end
+			-- streak: days in a row up to today (today may still be empty: then from yesterday)
+			local streak, i = 0, #flat
+			if flat[i] == 0 then i = i - 1 end
+			while i > 0 and flat[i] > 0 do streak, i = streak + 1, i - 1 end
+			GH.data, GH.at = { login = v.login, total = cal.totalContributions, weeks = weeks, streak = streak }, os.time()
+			GH.render()
+			if GH.on_data then GH.on_data() end
+		end)
+end
+GH.render()
 for i, p in ipairs(providers) do
 	local icon = p.icon and wibox.widget({ image = p.icon, resize = true, forced_width = 14, forced_height = 14, widget = wibox.widget.imagebox })
 		or wibox.widget({ markup = ic(p.glyph, p.accent), font = comp.font, widget = wibox.widget.textbox })
@@ -112,19 +225,19 @@ for i, p in ipairs(providers) do
 	body:add(s.lock)
 end
 
--- title row: ✦ ai usage ──────── 2m [↻ refresh]  (the button's two faces are the same width)
+-- top row, the activity heading: activity ──────── 2m [↻ refresh]  (the button's two faces are the same width)
 local title, age = line(), line()
-title:set_markup(fg("#ffffff", "✦") .. "  " .. fg(C.bright, "<b>ai usage</b>") .. " ")
+title:set_markup(fg(C.green, "<b>activity</b>") .. " ")
 age.align = "right"
 age.forced_width = math.ceil(5 * CHW)
 local refresh_label = line()
 refresh_label.forced_width = math.ceil(12 * CHW)
 refresh_label.align = "center"
 local refresh_button = comp.interactive(refresh_label, 0)
+body:insert(1, wibox.container.margin(wibox.widget({
+	title, H.hline(), { age, refresh_button, spacing = 4, layout = wibox.layout.fixed.horizontal },
+	expand = "inside", layout = wibox.layout.align.horizontal }), 0, 0, 0, 3))
 local content = wibox.widget({
-	{ title, H.hline(), { age, refresh_button, spacing = 4, layout = wibox.layout.fixed.horizontal },
-		expand = "inside", layout = wibox.layout.align.horizontal },
-	wibox.container.margin(H.hline(), 0, 0, 0, 2),
 	body,
 	layout = wibox.layout.fixed.vertical,
 })
@@ -262,6 +375,7 @@ local function render()
 		end
 	end
 	age:set_markup(fg(C.empty, state.updated_at and ago(state.updated_at) or ""))
+	if not GH.data or GH.pending then GH.render() end -- (the placeholder dots shimmer while loading)
 	refresh_label:set_markup(state.loading and fg(C.lavender, "[" .. spinner() .. " loading]")
 		or fg(C.lavender, "[↻ refresh]"))
 end
@@ -324,6 +438,7 @@ local function accept(pr)
 end
 
 local function refresh(force)
+	GH.fetch(force)
 	local t = os.time()
 	local ttl = state.last_error and (state.retry_after or 60) or CACHE_TTL
 	if state.retry_until and t < state.retry_until and not force then return end
@@ -357,11 +472,12 @@ local function refresh(force)
 end
 
 refresh_button:buttons(awful.button({}, 1, function() refresh(true) end))
+GH.on_data = function() if popup.visible then GH.lock:reveal() end end
 render()
 H.attach_popup({}, popup, {
 	click_only = true,
 	interval = 1, -- (ages and countdowns tick; a fetch still only happens past the TTL)
-	on_show = function() render(); reveal() end,
+	on_show = function() render(); GH.render(); reveal() end,
 	refresh = function() refresh(false); if not clock.started then render() end end,
 })
 
